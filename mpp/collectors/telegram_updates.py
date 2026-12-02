@@ -85,7 +85,7 @@ class BotUpdatePoller:
             payload = await self.adapter.get_updates(
                 offset=-1, timeout=0, limit=1, allowed_updates=self.allowed_updates
             )
-        except Exception as exc:  # noqa: BLE001 - first run can retry later
+        except Exception as exc:
             if getattr(exc, "code", None) == 409:
                 try:
                     await self.adapter.delete_webhook(drop_pending_updates=False)
@@ -157,7 +157,7 @@ class BotUpdatePoller:
             elif self.admin_bot is not None:
                 try:
                     await self.admin_bot.handle_update(update)
-                except Exception:  # noqa: BLE001 - one bad command must not stop polling
+                except Exception:
                     log.exception("admin command failed for update %s", update_id)
             offset = max(offset, update_id + 1)
             self._set_setting(self._key(OFFSET_KEY), offset)
@@ -211,7 +211,7 @@ class BotUpdatePoller:
                     row.value_json = payload_json
                     row.updated_at = utcnow()
                 session.commit()
-        except Exception:  # noqa: BLE001 - a log row must never stop polling
+        except Exception:
             log.exception("could not store the membership row")
         self._assign_destination(str(chat_id), title, new)
 
@@ -280,7 +280,7 @@ class BotUpdatePoller:
                     "destination #%s (%s) now sends through account #%s",
                     destination.id, destination.title or chat_id, self.account_id,
                 )
-        except Exception:  # noqa: BLE001 - never break polling on a bookkeeping error
+        except Exception:
             log.exception("could not assign destination %s", chat_id)
 
     async def run_forever(self) -> None:

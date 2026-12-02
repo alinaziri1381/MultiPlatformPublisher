@@ -13,6 +13,7 @@ build) and uses the executable's own folder as the working directory, so
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import subprocess
 import sys
@@ -78,7 +79,7 @@ def ascii_safe_icon(icon: Path, target: Path) -> Path:
 
 
 def desktop_dir() -> Path:
-    try:
+    with contextlib.suppress(Exception):
         import ctypes
 
         buffer = ctypes.create_unicode_buffer(260)
@@ -86,8 +87,6 @@ def desktop_dir() -> Path:
         ctypes.windll.shell32.SHGetFolderPathW(None, 0x0010, None, 0, buffer)
         if buffer.value:
             return Path(buffer.value)
-    except Exception:  # noqa: BLE001 - fall back to the profile path
-        pass
     return Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
 
 
@@ -108,9 +107,11 @@ def create_shortcut(
     script += f"$s.Description = {ps_str(APP_NAME + ' — MultiPlatformPublisher')}\n"
     script += "$s.Save()\n"
 
-    handle = tempfile.NamedTemporaryFile("w", suffix=".ps1", delete=False, encoding="utf-8-sig")
-    handle.write(script)
-    handle.close()
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".ps1", delete=False, encoding="utf-8-sig"
+    ) as handle:
+        handle.write(script)
+        temp_name = handle.name
     try:
         result = subprocess.run(
             [
@@ -119,17 +120,16 @@ def create_shortcut(
                 "-ExecutionPolicy",
                 "Bypass",
                 "-File",
-                handle.name,
+                temp_name,
             ],
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
     finally:
-        try:
-            os.unlink(handle.name)
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            os.unlink(temp_name)
     if result.returncode != 0 or not link.exists():
         raise SystemExit(
             "shortcut creation failed:\n" + (result.stderr or result.stdout or "unknown error")

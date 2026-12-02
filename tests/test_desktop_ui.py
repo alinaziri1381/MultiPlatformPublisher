@@ -13,9 +13,9 @@ import pytest
 
 tk = pytest.importorskip("tkinter")
 
-from mpp.admin.desktop import PAGES, DesktopApp  # noqa: E402
-from mpp.database import Delivery  # noqa: E402
-from tests.conftest import make_delivery  # noqa: E402
+from mpp.admin.desktop import PAGES, DesktopApp
+from mpp.database import Delivery
+from tests.conftest import make_delivery
 
 
 @pytest.fixture

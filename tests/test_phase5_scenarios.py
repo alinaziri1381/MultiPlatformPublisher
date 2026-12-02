@@ -46,7 +46,6 @@ from mpp.platforms.base import BaseAdapter, PreflightResult
 from mpp.security import SingleInstance
 from tests.conftest import ingest
 
-
 # --------------------------------------------------------------- helpers
 
 class FakeTelegram(BaseAdapter):
@@ -585,7 +584,7 @@ def test_scenario_16_restore_boots_in_global_stop_and_keeps_published(app, confi
 # ------------------------------------------------------------------ 17 panel
 
 def test_scenario_17_panel_adds_topology_and_pauses_resumes(app, source_id):
-    bot, sent, _answered = _bot(app)
+    bot, _sent, _answered = _bot(app)
     asyncio.run(
         bot.handle_update({
             "message": {"chat": {"id": 1}, "from": {"id": 1},

@@ -96,7 +96,7 @@ class PaymentService:
             return
         try:
             self.state.audit(actor, action, "payment", target, detail or {})
-        except Exception:  # noqa: BLE001 - auditing must never break a sale
+        except Exception:
             log.warning("payment audit %s failed", action, exc_info=True)
 
     def _setting_get(self, key: str, default: Any = None) -> Any:
@@ -177,6 +177,7 @@ class PaymentService:
         *,
         username: str = "",
         full_name: str = "",
+        phone_number: str = "",
     ) -> dict[str, Any]:
         """Return the customer of this Telegram id, creating it on first use."""
         value = str(telegram_user_id or "").strip()
@@ -184,6 +185,7 @@ class PaymentService:
             raise PaymentError("شناسهٔ عددی تلگرام لازم است")
         username = _clean(username, 128).lstrip("@")
         full_name = _clean(full_name, 256)
+        phone_number = _clean(phone_number, 32)
         created = False
         with self.db.session() as session:
             customer = (
@@ -209,6 +211,7 @@ class PaymentService:
                     daily_reset_on=daily_key(self.clock()),
                     telegram_user_id=value,
                     telegram_username=username,
+                    phone_number=phone_number or None,
                     onboarding_required=True,
                     onboarding_state="incomplete",
                 )
@@ -227,7 +230,18 @@ class PaymentService:
             else:
                 if username and customer.telegram_username != username:
                     customer.telegram_username = username
-                if full_name and not customer.display_name:
+                if phone_number and customer.phone_number != phone_number:
+                    customer.phone_number = phone_number
+                # Never overwrite an owner-chosen alias; replace only a missing
+                # or generated placeholder with the real Telegram name.
+                current = (customer.display_name or "").strip()
+                placeholder = (
+                    not current
+                    or current.startswith("@")
+                    or current == f"کاربر {value}"
+                    or current.isdigit()
+                )
+                if full_name and placeholder:
                     customer.display_name = full_name
             customer_id = int(customer.id)
             session.commit()
@@ -422,20 +436,20 @@ class PaymentService:
                 self.customers.change_subscription_plan(
                     customer_id, plan_code, actor="payment"
                 )
-            except Exception:  # noqa: BLE001 - plan may have been retired
+            except Exception:
                 log.warning("could not switch customer %s to plan %s", customer_id, plan_code, exc_info=True)
             days = int(plan.get("duration_days") or 0)
             if days:
                 try:
                     self.customers.extend_subscription(customer_id, days, actor="payment")
-                except Exception:  # noqa: BLE001 - subscription stays unchanged
+                except Exception:
                     log.warning("could not extend customer %s", customer_id, exc_info=True)
             if int(plan.get("daily_quota") or 0) > 0:
                 try:
                     self.customers.set_daily_quota(
                         customer_id, int(plan["daily_quota"]), actor="payment"
                     )
-                except Exception:  # noqa: BLE001
+                except Exception:
                     log.warning("could not apply the daily quota to customer %s", customer_id, exc_info=True)
             result["applied"] = True
         with self.db.session() as session:

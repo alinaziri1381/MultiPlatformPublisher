@@ -120,7 +120,7 @@ def test_per_account_encrypted_bot_tokens_dispatch_independently(config, source_
     local_app.init_defaults()
     try:
         with local_app.db.session() as session:
-            session.query(Account).first().id  # ensure db active
+            session.query(Account).first()  # ensure db active
             acc_a = Account(platform="telegram", label="bot-a", kind="bot")
             acc_b = Account(platform="telegram", label="bot-b", kind="bot")
             session.add_all([acc_a, acc_b])

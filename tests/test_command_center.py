@@ -149,7 +149,7 @@ def test_writes_need_the_cookie_and_fail_safely_without_a_personal_account(app):
         except urllib.error.HTTPError as exc:
             assert exc.code == 400
             body = json.loads(exc.read().decode("utf-8"))
-            assert "api_id" in body["error"]
+            assert "اعتبارنامهٔ API" in body["error"]
     finally:
         httpd.shutdown()
         httpd.server_close()

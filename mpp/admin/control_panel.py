@@ -17,12 +17,15 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 import time
 from typing import Any
 
 from ..ai.assistant import SUPPORT_HANDLE, SUPPORT_URL, AiSettingsError
 from ..customers.payments import STATUS_PENDING_PAYMENT, ReceiptPending
 from ..customers.plans import duration_label, plan_emoji
+from ..identity import person_label
+from ..platforms.telegram_session import mask_phone
 
 MAX_ROWS = 12
 PROMPT_TTL_SECONDS = 600
@@ -52,6 +55,8 @@ class ControlPanel:
         self.app = bot.app
         # user_id -> {"kind", "slot"/"code", "customer_id", "expires"}
         self._prompts: dict[str, dict[str, Any]] = {}
+        # Admin account-login flows: user_id -> {account_id, phone, code, step}
+        self._auth_flows: dict[str, dict[str, Any]] = {}
         # user_id -> last three chat messages (context memory for the assistant)
         self._history: dict[str, list[dict[str, str]]] = {}
 
@@ -181,6 +186,31 @@ class ControlPanel:
             await self._apply_customer_days(
                 chat_id, int(item.get("customer_id") or 0), value
             )
+        elif kind == "identity_name":
+            customer = self._customer_for(user_id)
+            if customer is not None:
+                self.app.customers.update_profile(
+                    int(customer["id"]), full_name=value,
+                    actor=f"customer:{user_id}",
+                )
+            await self._request_contact(chat_id)
+        elif kind == "telegram_login_password":
+            await self._submit_login_password(chat_id, user_id, value)
+        elif kind == "telegram_login_phone":
+            await self._start_login_phone(chat_id, user_id, value)
+        elif kind == "customer_name":
+            try:
+                await asyncio.to_thread(
+                    self.app.customers.set_display_name,
+                    int(item.get("customer_id") or 0), value,
+                    actor=f"manager:{user_id}",
+                )
+            except Exception as exc:  # noqa: BLE001 - shown to the owner
+                await self.bot.send(chat_id, "⛔️ نام ذخیره نشد: " + str(exc)[:300])
+                return
+            await self._customer_detail(
+                chat_id, None, str(item.get("customer_id") or "")
+            )
         elif kind == "tunnel_config":
             await self._apply_tunnel_config(chat_id, value)
         elif kind in {
@@ -199,9 +229,92 @@ class ControlPanel:
         if self.is_admin(user_id):
             await self.admin_home(chat_id, message_id=message_id)
         else:
-            await self.customer_home(
-                chat_id, user_id, message_id=message_id, user=user
+            customer = self._customer_for(user_id, user)
+            if customer is None:
+                await self.customer_home(chat_id, user_id, message_id=message_id, user=user)
+            elif not self._profile_complete(customer):
+                await self._identity_gate(chat_id, user_id, message_id, customer)
+            else:
+                await self.customer_home(
+                    chat_id, user_id, message_id=message_id, user=user
+                )
+
+    # -------------------------------------------------------- customer identity
+
+    IDENTITY_WELCOME = (
+        "👋 خوش آمدید! لطفاً جهت تکمیل ثبت‌نام، نام و اطلاعات تماس خود را وارد نمایید.\n"
+        "🔒 توجه: این اطلاعات صرفاً جهت اطمینان از اینکه شما ربات نیستید "
+        "(احراز هویت امنیتی) و همچنین ارائهٔ پشتیبانی بهتر به شما دریافت و "
+        "به صورت امن نگهداری می‌شود."
+    )
+
+    @staticmethod
+    def _profile_complete(customer: dict[str, Any]) -> bool:
+        name = str(customer.get("display_name") or "").strip()
+        phone = str(customer.get("phone_number") or "").strip()
+        placeholder = not name or name.startswith("@") or name.startswith("کاربر ")
+        return bool(phone and not placeholder)
+
+    async def _identity_gate(
+        self, chat_id: Any, user_id: Any, message_id: Any,
+        customer: dict[str, Any],
+    ) -> None:
+        name = str(customer.get("display_name") or "").strip()
+        needs_name = not name or name.startswith("@") or name.startswith("کاربر ")
+        if needs_name:
+            self._remember(user_id, kind="identity_name")
+            await self.bot.send(
+                chat_id,
+                self.IDENTITY_WELCOME + "\n\n✍️ نام و نام خانوادگی واقعی خود را بنویسید.",
             )
+            return
+        await self._request_contact(chat_id)
+
+    async def _request_contact(self, chat_id: Any) -> None:
+        await self.bot.send(
+            chat_id,
+            self.IDENTITY_WELCOME
+            + "\n\n📱 برای تکمیل ثبت‌نام، شمارهٔ تماس خود را با دکمهٔ زیر به اشتراک بگذارید.",
+            reply_markup={
+                "keyboard": [[{
+                    "text": "📱 ارسال شمارهٔ تماس من",
+                    "request_contact": True,
+                }]],
+                "resize_keyboard": True,
+                "one_time_keyboard": True,
+            },
+        )
+
+    async def handle_contact(
+        self, chat_id: Any, user_id: Any, message: dict[str, Any]
+    ) -> bool:
+        contact = message.get("contact") or {}
+        if not contact:
+            return False
+        if self.is_admin(user_id):
+            return False
+        owner_id = str(contact.get("user_id") or "")
+        if owner_id and owner_id != str(user_id):
+            await self.bot.send(
+                chat_id, "⛔️ لطفاً فقط شمارهٔ تماس خودتان را با دکمهٔ رسمی ارسال کنید."
+            )
+            return True
+        phone = str(contact.get("phone_number") or "").strip()
+        if not phone:
+            return True
+        customer = self._customer_for(user_id, message.get("from") or {})
+        if customer is None:
+            return True
+        self.app.customers.update_profile(
+            int(customer["id"]), phone_number=phone, actor=f"customer:{user_id}"
+        )
+        await self.bot.send(
+            chat_id,
+            "✅ ثبت‌نام شما تکمیل شد. شمارهٔ تماس به صورت امن ذخیره شد.",
+            reply_markup={"remove_keyboard": True},
+        )
+        await self.customer_home(chat_id, user_id)
+        return True
 
     async def handle_callback(self, callback: dict[str, Any]) -> bool:
         data = str(callback.get("data") or "")
@@ -407,10 +520,13 @@ class ControlPanel:
         if not state:
             await self.customer_home(chat_id, user_id, message_id=message_id)
             return
-        if action in {"plans"} or action.startswith(("plan:pay:", "plan:buy:", "plan:")):
-            if not (state["channel_ok"] and state["bots_ok"]):
-                await self.customer_home(chat_id, user_id, message_id=message_id)
-                return
+        needs_paid_access = (
+            action in {"plans"}
+            or action.startswith(("plan:pay:", "plan:buy:", "plan:"))
+        )
+        if needs_paid_access and not (state["channel_ok"] and state["bots_ok"]):
+            await self.customer_home(chat_id, user_id, message_id=message_id)
+            return
         if action.startswith("onb") and not state["channel_ok"]:
             await self.customer_home(chat_id, user_id, message_id=message_id)
             return
@@ -648,8 +764,10 @@ class ControlPanel:
             ]
         else:
             lines += [
-                "⚠️ اطلاعات کارت هنوز توسط مدیر تنظیم نشده است؛ "
-                "برای هماهنگی با پشتیبانی تماس بگیرید.",
+                (
+                    "⚠️ اطلاعات کارت هنوز توسط مدیر تنظیم نشده است؛ "
+                    "برای هماهنگی با پشتیبانی تماس بگیرید."
+                ),
                 "",
             ]
         if settings.get("instructions"):
@@ -806,7 +924,7 @@ class ControlPanel:
                         self.app.payments.mark_admin_message,
                         int(receipt["id"]), admin_id, message_id,
                     )
-                except Exception:  # noqa: BLE001 - review still works
+                except Exception:
                     log.debug("could not remember the receipt card", exc_info=True)
 
     async def _onboarding_view(self, chat_id: Any, user_id: Any, message_id: Any) -> None:
@@ -1189,6 +1307,195 @@ class ControlPanel:
 
     # ------------------------------------------------------------------ admin
 
+    async def _login_view(self, chat_id: Any, message_id: Any) -> None:
+        sessions = self.app.sessions.list_sessions()
+        lines = [
+            "🔑 ورود مستقیم به اکانت تلگرام",
+            "فقط شمارهٔ موبایل و کد تأیید لازم است؛ api_id/api_hash از اعتبارنامهٔ "
+            "فعال سیستم به‌صورت خودکار استفاده می‌شود.",
+            "",
+        ]
+        if sessions:
+            lines.append("اکانت‌های ثبت‌شده:")
+            for row in sessions[:8]:
+                lines.append(f"• {row.get('label') or 'اکانت'} — {row.get('status')}")
+        else:
+            lines.append("هنوز اکانتی ثبت نشده است.")
+        rows = [
+            [{"text": "➕ افزودن و ورود اکانت جدید", "callback_data": "adm:login:new"}],
+            [{"text": "🔙 بازگشت", "callback_data": "adm:home"}],
+        ]
+        await self._show(chat_id, message_id, "\n".join(lines), self._kb(rows))
+
+    def _login_keypad(self, user_id: Any) -> dict[str, Any]:
+        flow = self._auth_flows.get(str(user_id), {})
+        code = str(flow.get("code") or "")
+        shown = " ".join(code) + (" _" * (5 - len(code)) if len(code) < 5 else "")
+        rows = [
+            [{"text": str(n), "callback_data": f"adm:login:d:{n}"} for n in (1, 2, 3)],
+            [{"text": str(n), "callback_data": f"adm:login:d:{n}"} for n in (4, 5, 6)],
+            [{"text": str(n), "callback_data": f"adm:login:d:{n}"} for n in (7, 8, 9)],
+            [
+                {"text": "⌫ پاک کردن", "callback_data": "adm:login:back"},
+                {"text": "0", "callback_data": "adm:login:d:0"},
+                {"text": "✅ تأیید کد", "callback_data": "adm:login:ok"},
+            ],
+            [{"text": "✖️ انصراف", "callback_data": "adm:login:cancel"}],
+        ]
+        return self._kb(rows) | {
+            "_text": (
+                "🔐 کد تأیید را با کیپد شیشه‌ای وارد کنید.\n"
+                "کد را در چت تایپ نکنید؛ تلگرام کد ارسال‌شده در متن را باطل می‌کند.\n\n"
+                f"کد: <code>{html.escape(shown)}</code>\n"
+                f"شماره: {mask_phone(str(flow.get('phone') or ''))}"
+            )
+        }
+
+    async def _show_login_keypad(
+        self, chat_id: Any, user_id: Any, message_id: Any = None
+    ) -> None:
+        keyboard = self._login_keypad(user_id)
+        text = str(keyboard.pop("_text"))
+        await self._show(chat_id, message_id, text, keyboard, parse_mode="HTML")
+
+    async def _start_login_phone(
+        self, chat_id: Any, user_id: Any, raw_phone: str
+    ) -> None:
+        phone = "".join(ch for ch in str(raw_phone or "") if ch.isdigit() or ch == "+")
+        if len(phone.lstrip("+")) < 8:
+            await self.bot.send(chat_id, "⛔️ شمارهٔ موبایل معتبر نیست. با +98 شروع کنید.")
+            return
+        try:
+            account = await asyncio.to_thread(
+                self.app.sessions.register,
+                f"اکانت {mask_phone(phone)}",
+                phone=phone,
+                actor=f"manager:{user_id}",
+            )
+            started = await self.app.sessions.start_login(int(account["id"]), phone)
+        except Exception as exc:  # noqa: BLE001 - shown to the owner
+            await self.bot.send(
+                chat_id,
+                "⛔️ ارسال کد انجام نشد: " + str(exc)[:300]
+                + "\nاگر اعتبارنامهٔ API فعال ندارید، در تنظیمات API یک‌بار ثبتش کنید.",
+            )
+            return
+        self._auth_flows[str(user_id)] = {
+            "account_id": int(account["id"]),
+            "phone": phone,
+            "code": "",
+            "step": "code",
+            "phone_masked": started.get("phone_masked") or mask_phone(phone),
+        }
+        await self._show_login_keypad(chat_id, user_id)
+
+    async def _login_digit(
+        self, chat_id: Any, user_id: Any, message_id: Any, digit: str
+    ) -> None:
+        flow = self._auth_flows.get(str(user_id))
+        if flow is None:
+            await self._login_view(chat_id, message_id)
+            return
+        code = str(flow.get("code") or "")
+        if digit.isdigit() and len(code) < 5:
+            flow["code"] = code + digit
+        await self._show_login_keypad(chat_id, user_id, message_id)
+
+    async def _submit_login_code(
+        self, chat_id: Any, user_id: Any, message_id: Any = None
+    ) -> None:
+        flow = self._auth_flows.get(str(user_id))
+        if flow is None:
+            await self._login_view(chat_id, message_id)
+            return
+        code = str(flow.get("code") or "")
+        if len(code) != 5:
+            await self.bot.send(chat_id, "⚠️ کد باید ۵ رقم باشد.")
+            return
+        try:
+            result = await self.app.sessions.submit_code(int(flow["account_id"]), code)
+        except Exception as exc:  # noqa: BLE001 - shown to the owner
+            keyboard = self._login_keypad(user_id)
+            keyboard.pop("_text", None)
+            await self.bot.send(
+                chat_id, "⛔️ کد تأیید نشد: " + str(exc)[:300],
+                reply_markup=keyboard,
+            )
+            return
+        if result.get("status") == "password_needed":
+            flow["step"] = "password"
+            flow["code"] = ""
+            self._remember(user_id, kind="telegram_login_password")
+            await self.bot.send(
+                chat_id,
+                "🔐 این اکانت رمز دو مرحله‌ای دارد. رمز را در یک پیام بفرستید؛ "
+                "پیام بلافاصله پس از استفاده حذف می‌شود.",
+            )
+            return
+        await self._login_finished(chat_id, user_id, result)
+
+    async def _submit_login_password(
+        self, chat_id: Any, user_id: Any, password: str
+    ) -> None:
+        flow = self._auth_flows.get(str(user_id))
+        if flow is None:
+            await self.bot.send(chat_id, "درخواست ورود منقضی شده است؛ دوباره شروع کنید.")
+            return
+        try:
+            result = await self.app.sessions.submit_password(
+                int(flow["account_id"]), password
+            )
+        except Exception as exc:  # noqa: BLE001 - shown to the owner
+            self._remember(user_id, kind="telegram_login_password")
+            await self.bot.send(chat_id, "⛔️ رمز پذیرفته نشد: " + str(exc)[:300])
+            return
+        await self._login_finished(chat_id, user_id, result)
+
+    async def _login_finished(
+        self, chat_id: Any, user_id: Any, result: dict[str, Any]
+    ) -> None:
+        self._auth_flows.pop(str(user_id), None)
+        self.clear(user_id)
+        name = person_label(
+            result.get("name"), username=result.get("username"),
+            phone=result.get("phone_masked"),
+        )
+        await self.bot.send(
+            chat_id,
+            f"✅ ورود انجام شد.\nحساب: {name}\n"
+            "این اکانت اکنون در فهرست سشن‌های فعال است.",
+            reply_markup=self._kb([[{"text": "🔑 سشن‌ها", "callback_data": "adm:login"}]]),
+        )
+
+    async def _cancel_login(self, chat_id: Any, user_id: Any, message_id: Any) -> None:
+        flow = self._auth_flows.pop(str(user_id), None)
+        self.clear(user_id)
+        if flow is not None:
+            try:
+                await self.app.sessions.cancel_login(int(flow["account_id"]))
+            except Exception:  # noqa: BLE001 - local cancel is best effort
+                pass
+        await self._login_view(chat_id, message_id)
+
+    async def handle_auth_text(
+        self, chat_id: Any, user_id: Any, text: str, message_id: Any = None
+    ) -> bool:
+        """Accept a code typed with spaces/dashes as a fallback to the keypad."""
+        flow = self._auth_flows.get(str(user_id))
+        if flow is None or flow.get("step") != "code":
+            return False
+        value = str(text or "").strip()
+        if not re.fullmatch(r"[\d\s\-]+", value):
+            return False
+        digits = "".join(ch for ch in value if ch.isdigit())
+        if len(digits) != 5:
+            return False
+        if message_id:
+            await self.bot.delete_message(chat_id, int(message_id))
+        flow["code"] = digits
+        await self._submit_login_code(chat_id, user_id)
+        return True
+
     async def admin_home(self, chat_id: Any, *, message_id: Any = None) -> None:
         stop = self.app.state.is_global_stop()
         text = (
@@ -1210,6 +1517,7 @@ class ControlPanel:
             [{"text": "📈 مانیتورینگ", "callback_data": "adm:monitor"}],
             [{"text": "🌐 تونل", "callback_data": "adm:tunnel"}],
             [{"text": "🤖 ربات‌ساز", "callback_data": "adm:subbots"}],
+            [{"text": "🔑 ورود اکانت تلگرام", "callback_data": "adm:login"}],
             [{"text": "📢 کانال اجباری", "callback_data": "adm:channel"}],
             [{"text": "🤖 تنظیمات هوش مصنوعی", "callback_data": "adm:ai"}],
             [{"text": "⬆️ بروزرسانی", "callback_data": "adm:update"}],
@@ -1226,7 +1534,28 @@ class ControlPanel:
     async def _admin_route(
         self, chat_id: Any, user_id: Any, message_id: Any, action: str
     ) -> None:
-        if action in {"", "home"}:
+        if action == "login":
+            await self._login_view(chat_id, message_id)
+        elif action == "login:new":
+            self._remember(user_id, kind="telegram_login_phone")
+            await self._show(
+                chat_id, message_id,
+                "📱 شمارهٔ موبایل اکانت تلگرام را با فرمت +98… بفرستید.\n"
+                "نیازی به api_id/api_hash نیست؛ اعتبارنامهٔ فعال سیستم خودکار استفاده می‌شود.",
+                self._kb([[{"text": "🔙 انصراف", "callback_data": "adm:login"}]]),
+            )
+        elif action == "login:back":
+            flow = self._auth_flows.get(str(user_id))
+            if flow is not None:
+                flow["code"] = str(flow.get("code") or "")[:-1]
+            await self._show_login_keypad(chat_id, user_id, message_id)
+        elif action == "login:ok":
+            await self._submit_login_code(chat_id, user_id, message_id)
+        elif action == "login:cancel":
+            await self._cancel_login(chat_id, user_id, message_id)
+        elif action.startswith("login:d:"):
+            await self._login_digit(chat_id, user_id, message_id, action.rsplit(":", 1)[1])
+        elif action in {"", "home"}:
             await self.admin_home(chat_id, message_id=message_id)
         elif action == "payq":
             await self._payment_queue_view(chat_id, message_id)
@@ -1403,9 +1732,13 @@ class ControlPanel:
                 self._kb([[{"text": "🔙 بازگشت", "callback_data": "adm:customers"}]]),
             )
             return
+        handle = str(overview.get("telegram_username") or "").strip()
+        handle_line = f"نام کاربری: @{handle}\n" if handle else ""
         text = (
             f"👤 {overview.get('name') or overview.get('code')}\n"
-            f"کد: {overview.get('code')}\n"
+            f"یادداشت/کد داخلی: {overview.get('code')}\n"
+            f"{handle_line}"
+            f"شماره: {overview.get('phone_number') or '—'}\n"
             f"وضعیت: {overview.get('account_status')}\n"
             f"پلن: {overview.get('plan_code') or '—'}\n"
             f"گروه‌ها: {overview.get('selected_groups')} از "
@@ -1413,12 +1746,12 @@ class ControlPanel:
             f"سهمیهٔ روزانه: {overview.get('daily_quota')} | امروز: {overview.get('daily_sent_count')}\n"
             f"کل ارسال: {overview.get('total_sent_count')}\n"
             f"اعتبار: {_tomans(overview.get('credit_balance') or 0)}\n"
-            f"تلگرام: {overview.get('telegram_user_id') or '—'}\n"
             f"پایان اشتراک: {overview.get('expiration_date') or '—'}\n"
             f"کانال مبدأ: {overview.get('source_channel_ref') or '—'}"
         )
         rows = [
             [{"text": "➕ تمدید اشتراک", "callback_data": f"adm:cust:ext:{customer_id}"}],
+            [{"text": "✏️ تغییر نام نمایشی", "callback_data": f"adm:cust:name:{customer_id}"}],
             [{
                 "text": "✅ فعال‌سازی" if overview.get("subscription_status") != "active"
                 else "🛑 لغو و تعلیق فوری",
@@ -1462,6 +1795,15 @@ class ControlPanel:
             await self._customer_suspend(chat_id, message_id, parts[1])
         elif parts[0] == "act":
             await self._customer_activate(chat_id, message_id, parts[-1])
+        elif parts[0] == "name" and len(parts) == 2:
+            customer_id = parts[1]
+            self._remember(user_id, kind="customer_name", customer_id=customer_id)
+            await self._show(
+                chat_id, message_id,
+                "✏️ نام نمایشی دلخواه این مشتری را بفرستید. این نام در همهٔ پنل‌ها "
+                "و گزارش‌ها جای آیدی عددی نمایش داده می‌شود.",
+                self._kb([[{"text": "🔙 انصراف", "callback_data": f"adm:cust:{customer_id}"}]]),
+            )
         else:
             await self._customer_detail(chat_id, message_id, parts[-1])
 

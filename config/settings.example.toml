@@ -141,3 +141,10 @@ recheck_enabled = true
 recheck_limit = 200
 recheck_max_age_hours = 24
 recheck_retry_cap = 3
+
+[canary]
+# Dedicated test chats for `mpp canary-test --confirm-live`. Keep disabled until
+# both ids exist; a target that is already a real source/destination is refused.
+enabled = false
+channel_id = ""
+group_id = ""

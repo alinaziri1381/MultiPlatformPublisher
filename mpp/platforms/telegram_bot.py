@@ -51,7 +51,7 @@ def _multipart(fields: dict[str, Any], files: list[tuple[str, str, bytes, str]])
                 f"--{boundary}\r\n"
                 f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
                 f"{value}\r\n"
-            ).encode("utf-8")
+            ).encode()
         )
     for name, filename, content, mime in files:
         parts.append(
@@ -59,11 +59,11 @@ def _multipart(fields: dict[str, Any], files: list[tuple[str, str, bytes, str]])
                 f"--{boundary}\r\n"
                 f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
                 f"Content-Type: {mime}\r\n\r\n"
-            ).encode("utf-8")
+            ).encode()
             + content
             + b"\r\n"
         )
-    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    parts.append(f"--{boundary}--\r\n".encode())
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
@@ -320,7 +320,7 @@ class TelegramBotAdapter(BaseAdapter):
             error_text=exc.description,
         )
 
-    async def forward(self, request: "SendRequest") -> PublishResult:
+    async def forward(self, request: SendRequest) -> PublishResult:
         """Real forward via Bot API (requires the bot to see the source chat)."""
         if request.operation_type == "story":
             return PublishResult(
@@ -379,7 +379,7 @@ class TelegramBotAdapter(BaseAdapter):
             status="published", remote_id=str(payload["result"]["message_id"])
         )
 
-    async def send(self, request: "SendRequest") -> PublishResult:
+    async def send(self, request: SendRequest) -> PublishResult:
         if request.operation_type == "story":
             return PublishResult(
                 status="needs_manager_review",
@@ -444,7 +444,7 @@ class TelegramBotAdapter(BaseAdapter):
             status="published", remote_id=str(payload["result"]["message_id"])
         )
 
-    async def _send_media_group(self, request: "SendRequest") -> PublishResult:
+    async def _send_media_group(self, request: SendRequest) -> PublishResult:
         paths = request.media_paths[:10]
         mimes = list(request.media_mime_types)
         items: list[dict[str, Any]] = []

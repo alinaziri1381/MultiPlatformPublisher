@@ -8,11 +8,11 @@ import pytest
 
 from mpp.customers.gate import blocked_reason
 from mpp.customers.onboarding import (
-    OnboardingError,
-    OnboardingService,
     STATUS_INCOMPLETE,
     STATUS_NEEDS_ATTENTION,
     STATUS_VERIFIED,
+    OnboardingError,
+    OnboardingService,
 )
 
 VERIFIER_TOKEN = "999:verifier-secret"
@@ -338,7 +338,7 @@ def test_missing_verifier_token_fails_closed(app):
 
 def test_policy_requires_a_real_verifier_bot_and_a_valid_chat_ref(app):
     fake = FakeTelegram()
-    customer_id, verifier = _setup(app, fake)
+    _customer_id, verifier = _setup(app, fake)
     service = _service(app, fake)
     with pytest.raises(OnboardingError):
         service.set_policy(chat_ref="@chan", verifier_account_id=999999, enabled=True)
@@ -484,7 +484,7 @@ def test_telegram_identity_is_stored_once_and_rejects_a_duplicate(app):
 def test_cli_status_and_desktop_page_expose_the_onboarding_surface(app, monkeypatch, capsys):
     import contextlib
 
-    import mpp.cli_console as cli_console
+    from mpp import cli_console
     from mpp.cli import main
 
     fake = FakeTelegram()
@@ -519,7 +519,7 @@ def test_cli_status_and_desktop_page_expose_the_onboarding_surface(app, monkeypa
     # The three onboarding customer pickers must carry the real customer id;
     # with a missing key every option would submit an empty (0) customer.
     assert "'onbCustomer','onbConsentCustomer','onbBotCustomer'" in HTML
-    assert "fillSelect(id,d.customers,'customer_id','code'" in HTML
+    assert "fillSelect(id,d.customers,'customer_id','name'" in HTML
     # The form handler resolves values from the submitted form only, so the
     # repeated customer_id fields in three forms never cross over.
     assert "form.elements.namedItem(name)" in HTML

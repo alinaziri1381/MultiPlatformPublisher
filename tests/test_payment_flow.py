@@ -117,6 +117,14 @@ def _customer(app, user_id=CUSTOMER):
         )
 
 
+def _complete_profile(app, user_id=CUSTOMER) -> None:
+    customer = _customer(app, user_id)
+    app.customers.update_profile(
+        int(customer.id), full_name="مشتری تست", phone_number="+989120000002",
+        actor="test",
+    )
+
+
 def _audit_actions(app):
     with app.db.session() as session:
         return [row.action for row in session.query(AuditLog).all()]
@@ -148,6 +156,10 @@ def test_new_user_is_registered_and_starts_at_the_bot_step(app):
     bot = _bot(app)
     _message(bot, CUSTOMER, "/start")
     text, markup = bot.sent[-1][1:]
+    assert "خوش آمدید" in text and "ثبت‌نام" in text
+    _complete_profile(app)
+    _message(bot, CUSTOMER, "/start")
+    text, markup = bot.sent[-1][1:]
     # Funnel inversion: registration is automatic, but plans stay locked
     # until the two bots are attached (channel policy is off in tests).
     assert "اتصال و مدیریت ۲ ربات" in text
@@ -167,6 +179,8 @@ def test_channel_gate_blocks_plans_until_membership(app):
         {"enabled": True, "chat_ref": "@official", "verifier_account_id": 1},
     )
     bot = _bot(app)
+    _message(bot, CUSTOMER, "/start")
+    _complete_profile(app)
     _message(bot, CUSTOMER, "/start")
     text, markup = bot.sent[-1][1:]
     assert "عضویت در کانال رسمی" in text

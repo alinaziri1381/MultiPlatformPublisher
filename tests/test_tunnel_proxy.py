@@ -257,7 +257,7 @@ def _start_fake_http_proxy() -> tuple[int, list[str], ThreadingHTTPServer]:
     seen: list[str] = []
 
     class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):  # noqa: N802 - http.server API
+        def do_POST(self):
             length = int(self.headers.get("Content-Length") or 0)
             self.rfile.read(length)
             seen.append(self.path)
@@ -307,7 +307,14 @@ def test_requests_go_through_the_configured_proxy():
 
 def _parked_fixture(tmp_path):
     from mpp.app import App
-    from mpp.database import Account, Delivery, Destination, Message, PublicationJob, Source
+    from mpp.database import (
+        Account,
+        Delivery,
+        Destination,
+        Message,
+        PublicationJob,
+        Source,
+    )
 
     base = make_config(tmp_path)
     config = replace(
@@ -358,8 +365,8 @@ def _parked_fixture(tmp_path):
 
 
 def test_switch_destinations_to_user_requeues_parked_deliveries(tmp_path, capsys):
-    from mpp.cli import cmd_switch_destinations_to_user
     from mpp.app import App
+    from mpp.cli import cmd_switch_destinations_to_user
     from mpp.database import Account, Delivery, Destination
 
     config, (user_id, destination_id, delivery_id) = _parked_fixture(tmp_path)

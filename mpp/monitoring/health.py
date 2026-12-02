@@ -168,9 +168,12 @@ class GroupHealthService:
                 error = last_errors.get(int(destination.id))
                 success_at = last_success.get(int(destination.id))
                 flood_seconds = 0
-                if account is not None and account.flood_until:
-                    if account.flood_until > now:
-                        flood_seconds = int((account.flood_until - now).total_seconds())
+                if (
+                    account is not None
+                    and account.flood_until
+                    and account.flood_until > now
+                ):
+                    flood_seconds = int((account.flood_until - now).total_seconds())
                 customer = customers.get(destination.customer_id or 0)
                 blocked = blocked_reason(customer) if customer is not None else None
                 status_key = self._status_key(

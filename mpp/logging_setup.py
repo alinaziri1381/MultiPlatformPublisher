@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import re
-from typing import Iterable
+from collections.abc import Iterable
 
 # A token can be embedded in a Bot API URL (`/bot<id>:<secret>/...`), so do
 # not require a leading word boundary before the numeric bot id.
@@ -12,7 +12,7 @@ _TOKEN_RE = re.compile(r"(?<!\d)\d{8,12}:[A-Za-z0-9_-]{30,}")
 _SESSION_RE = re.compile(r"\b1[A-Za-z0-9_\-+/=]{60,}\b")
 _HEX_RE = re.compile(r"\b[A-Fa-f0-9]{32,}\b")
 _PHONE_RE = re.compile(r"\+\d{10,15}\b")
-_ACTIVE_FILTER: "RedactionFilter | None" = None
+_ACTIVE_FILTER: RedactionFilter | None = None
 
 
 def redact_text(value: str, max_len: int | None = None) -> str:

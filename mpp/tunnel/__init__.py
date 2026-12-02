@@ -18,9 +18,9 @@ from .store import detect_kind, mtproto_endpoint, proxy_store_dir
 
 __all__ = [
     "TunnelManager",
-    "tunnel_status",
-    "import_tunnel_config",
     "detect_kind",
+    "import_tunnel_config",
     "mtproto_endpoint",
     "proxy_store_dir",
+    "tunnel_status",
 ]

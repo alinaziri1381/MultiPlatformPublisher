@@ -24,7 +24,6 @@ from mpp.core.error_policy import (
 from mpp.core.platforms_result import PublishResult
 from tests.conftest import ingest, make_delivery
 
-
 # --------------------------------------------------------------- error policy
 
 

@@ -20,7 +20,7 @@ class InstagramAdapter(BaseAdapter):
 
     platform = "instagram"
 
-    def __init__(self, config: "InstagramConfig") -> None:
+    def __init__(self, config: InstagramConfig) -> None:
         super().__init__(config.enabled)
         self.config = config
 
@@ -52,7 +52,7 @@ class InstagramAdapter(BaseAdapter):
     async def check_permission(self, destination_external_id: str) -> str:
         return "unknown"
 
-    async def send(self, request: "SendRequest") -> PublishResult:
+    async def send(self, request: SendRequest) -> PublishResult:
         return PublishResult(
             status="needs_manager_review",
             error_code="BLOCKED_BY_STORAGE_POLICY",

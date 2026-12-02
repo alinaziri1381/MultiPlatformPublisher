@@ -15,8 +15,8 @@ Instagram publish therefore never rolls back a successful Telegram group post.
 from __future__ import annotations
 
 import json
-from datetime import datetime
-from typing import Any, Iterable
+import logging
+from typing import Any
 
 from sqlalchemy import func
 
@@ -31,6 +31,8 @@ from ..database.models import (
     RouteDestination,
     Source,
 )
+
+log = logging.getLogger(__name__)
 
 PLATFORMS = ("telegram", "instagram", "rubika")
 DESTINATION_TYPES = ("channel", "group", "story")
@@ -55,8 +57,7 @@ def _clean_channel(value: str) -> str:
 
 def _channel_key(value: str) -> str:
     text = _clean_channel(value).lower()
-    if text.startswith("-100"):
-        text = text[4:]
+    text = text.removeprefix("-100")
     return text.lstrip("@")
 
 
@@ -96,8 +97,8 @@ class PublishRouteService:
             self.state.audit(
                 actor, action, "publish_route", route_id or "", detail or {}
             )
-        except Exception:  # noqa: BLE001 - audit must not break a save
-            pass
+        except Exception:  # audit must not break a save
+            log.debug("route audit failed", exc_info=True)
 
     # --------------------------------------------------------------- sources
     def _resolve_source(self, session, source_id: int | None,

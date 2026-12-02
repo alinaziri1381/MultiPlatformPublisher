@@ -1,17 +1,17 @@
 from .service import (
     DESTINATION_TYPES,
-    PLATFORMS,
     PLATFORM_FA,
+    PLATFORMS,
     PUBLICATION_TYPES,
     TYPE_FA,
     PublishRouteService,
 )
 
 __all__ = [
-    "PublishRouteService",
+    "DESTINATION_TYPES",
     "PLATFORMS",
     "PLATFORM_FA",
-    "DESTINATION_TYPES",
-    "TYPE_FA",
     "PUBLICATION_TYPES",
+    "TYPE_FA",
+    "PublishRouteService",
 ]

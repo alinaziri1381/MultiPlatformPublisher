@@ -3,9 +3,9 @@ from __future__ import annotations
 import csv
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 from ..database.clock import utcnow
 from ..database.models import Contact, ContactSource
@@ -13,8 +13,7 @@ from ..database.models import Contact, ContactSource
 
 def normalize_phone(raw: str) -> str | None:
     digits = re.sub(r"\D", "", raw or "")
-    if digits.startswith("00"):
-        digits = digits[2:]
+    digits = digits.removeprefix("00")
     if len(digits) < 10 or len(digits) > 15:
         return None
     return digits

@@ -26,8 +26,9 @@ import threading
 import time
 import tkinter as tk
 from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter import font as tkfont
-from tkinter import filedialog, messagebox, ttk
+from typing import ClassVar
 
 from .. import sub_bots, ui_preferences
 from . import viewmodels as vm
@@ -777,6 +778,9 @@ class CustomersPage(Page):
         action_button(controls, "ثبت سقف دوره", self._set_quota).pack(side="right", padx=4)
         self.status_btn = action_button(controls, "غیرفعال‌سازی مشتری", self._toggle_status)
         self.status_btn.pack(side="left", padx=4)
+        action_button(controls, "✏️ نام نمایشی", self._rename_customer).pack(
+            side="left", padx=4
+        )
 
         notify_row = tk.Frame(detail, bg=PANEL)
         notify_row.pack(fill="x", padx=14, pady=(0, 6))
@@ -970,6 +974,29 @@ class CustomersPage(Page):
             self.app.customers.activate(row["id"])
             note = "مشتری فعال شد؛ گروه‌ها دستی فعال می‌شوند."
         self.shell.set_status(note, "ok")
+        self.refresh()
+
+    def _rename_customer(self) -> None:
+        row = self._current()
+        if row is None:
+            self.shell.set_status("ابتدا یک مشتری را انتخاب کنید.", "warn")
+            return
+        name = simpledialog.askstring(
+            "نام نمایشی مشتری",
+            "نام و نام خانوادگی واقعی یا نام مستعار دلخواه:",
+            initialvalue=row.get("name") or "",
+            parent=self.shell.root,
+        )
+        if not name or not name.strip():
+            return
+        try:
+            self.app.customers.set_display_name(
+                int(row["id"]), name.strip(), actor="manager"
+            )
+        except Exception as exc:  # noqa: BLE001 - shown to the owner
+            messagebox.showerror("خطا", str(exc), parent=self.shell.root)
+            return
+        self.shell.set_status("نام نمایشی مشتری به‌روزرسانی شد.", "ok")
         self.refresh()
 
     # ------------------------------------------------------------------- plans
@@ -2012,9 +2039,7 @@ class SessionsPage(LivePage):
     def _register(self) -> None:
         try:
             label = require_text(self.session_label.get(), "برچسب سشن", max_length=128)
-            credential_id = self._credential_map.get(self.session_cred.get())
-            if credential_id is None:
-                raise ValidationError("ابتدا یک اعتبارنامهٔ API انتخاب کنید.")
+            credential_id = self._credential_map.get(self.session_cred.get()) or None
             phone = self.session_phone.get().strip()
             if phone and (not phone.replace("+", "").isdigit() or len(phone) < 8):
                 raise ValidationError("شمارهٔ تلفن معتبر نیست.")
@@ -3160,7 +3185,9 @@ class CooperationPage(LivePage):
         if self._login is None:
             from ..dashboard import TelegramLoginFlow
 
-            self._login = TelegramLoginFlow(self.app.config)
+            self._login = TelegramLoginFlow(
+                self.app.config, self.app.api_credentials
+            )
         return self._login
 
     def _start_login(self) -> None:
@@ -4381,7 +4408,9 @@ class AccountGroupsPage(Page):
         if self._login is None:
             from ..dashboard import TelegramLoginFlow
 
-            self._login = TelegramLoginFlow(self.app.config)
+            self._login = TelegramLoginFlow(
+                self.app.config, self.app.api_credentials
+            )
         return self._login
 
     def _start_login(self) -> None:
@@ -4666,9 +4695,15 @@ class PublishRoutesPage(LivePage):
 
     LOAD_LABEL = "دریافت مسیرهای انتشار"
 
-    PLATFORM_FA = {"telegram": "تلگرام", "instagram": "اینستاگرام", "rubika": "روبیکا"}
-    TYPE_FA = {"channel": "کانال", "group": "گروه", "story": "استوری"}
-    PUBLICATION_FA = {"channel_post": "پست کانال", "story": "استوری"}
+    PLATFORM_FA: ClassVar[dict[str, str]] = {
+        "telegram": "تلگرام", "instagram": "اینستاگرام", "rubika": "روبیکا"
+    }
+    TYPE_FA: ClassVar[dict[str, str]] = {
+        "channel": "کانال", "group": "گروه", "story": "استوری"
+    }
+    PUBLICATION_FA: ClassVar[dict[str, str]] = {
+        "channel_post": "پست کانال", "story": "استوری"
+    }
 
     def __init__(self, shell, parent) -> None:
         super().__init__(shell, parent)

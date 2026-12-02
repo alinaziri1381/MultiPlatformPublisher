@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-
 from mpp.core import IncomingMessage, Route
 from mpp.core.platforms_result import PublishResult
 from mpp.database import Account, Delivery, Destination

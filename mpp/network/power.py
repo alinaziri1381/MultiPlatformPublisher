@@ -25,7 +25,7 @@ def prevent_sleep() -> bool:
         result = ctypes.windll.kernel32.SetThreadExecutionState(
             ES_CONTINUOUS | ES_SYSTEM_REQUIRED
         )
-    except Exception:  # noqa: BLE001 - never crash the engine over power state
+    except Exception:
         log.exception("could not request sleep prevention")
         return False
     if not result:
@@ -41,5 +41,5 @@ def allow_sleep() -> None:
         return
     try:
         ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
-    except Exception:  # noqa: BLE001 - best effort on shutdown
+    except Exception:
         log.exception("could not release sleep prevention")

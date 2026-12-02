@@ -195,7 +195,7 @@ ROW = """      <tr data-id="{id}" data-title="{title_attr}">
 
 def _link(external_id: str) -> str:
     value = (external_id or "").strip()
-    if value.startswith("@") or value.startswith("https://") or value.startswith("http://"):
+    if value.startswith(("@", "https://", "http://")):
         return value if value.startswith("http") else f"https://t.me/{value.lstrip('@')}"
     digits = value.lstrip("-")
     for prefix in ("100",):

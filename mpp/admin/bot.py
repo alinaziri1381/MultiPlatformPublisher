@@ -131,9 +131,11 @@ def helper_claim_view(outcome: dict[str, Any]) -> tuple[str, dict[str, Any] | No
     if outcome.get("verified"):
         remaining = int(outcome.get("open_count") or 0)
         return (
-            f"✅ تأیید شد؛ ربات در «{title or 'این گروه'}» دیده شد.\n"
-            f"{remaining} گروه دیگر از همین مرحله مانده؛ بعد از اضافه‌کردن ربات‌ها، "
-            "دکمهٔ «انجام شد» همان گروه‌ها را بزن.",
+            (
+                f"✅ تأیید شد؛ ربات در «{title or 'این گروه'}» دیده شد.\n"
+                f"{remaining} گروه دیگر از همین مرحله مانده؛ بعد از اضافه‌کردن ربات‌ها، "
+                "دکمهٔ «انجام شد» همان گروه‌ها را بزن."
+            ),
             None,
         )
     task_id = int(outcome.get("task_id") or 0)
@@ -777,9 +779,9 @@ class AdminBot:
 
     async def handle_update(self, update: dict[str, Any]) -> None:
         callback = update.get("callback_query")
+        if callback and await self.control_panel.handle_callback(callback):
+            return
         if callback:
-            if await self.control_panel.handle_callback(callback):
-                return
             await self._handle_callback(callback)
             return
 
@@ -787,16 +789,27 @@ class AdminBot:
         chat_id = message.get("chat", {}).get("id")
         sender = message.get("from") or {}
         user_id = sender.get("id")
-        if chat_id and user_id and self._receipt_payload(message)[0]:
-            # A receipt picture is content, not a prompt answer: it is routed
-            # before the text/FSM checks so the two can never collide.
-            if await self.control_panel.handle_receipt(chat_id, user_id, message):
+        if chat_id and user_id and message.get("contact"):
+            if await self.control_panel.handle_contact(chat_id, user_id, message):
                 return
+        # A receipt picture is content, not a prompt answer: it is routed
+        # before the text/FSM checks so the two can never collide.
+        if (
+            chat_id
+            and user_id
+            and self._receipt_payload(message)[0]
+            and await self.control_panel.handle_receipt(chat_id, user_id, message)
+        ):
+            return
         text = (message.get("text") or "").strip()
         message_id = message.get("message_id")
         if not chat_id or not text:
             return
 
+        if self._allowed(user_id) and await self.control_panel.handle_auth_text(
+            chat_id, user_id, text, message_id
+        ):
+            return
         if await self.control_panel.handle_prompt(chat_id, user_id, text, message_id):
             return
 

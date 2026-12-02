@@ -152,6 +152,7 @@ class SessionManager:
         self._client_factory = client_factory
         self._transport_resolver = transport_resolver
         self._open: dict[int, Any] = {}
+        self._logins: dict[int, dict[str, Any]] = {}
         self._paths: dict[int, Path] = {}
 
     # ------------------------------------------------------------------ paths
@@ -212,6 +213,9 @@ class SessionManager:
                 return self.api_credentials.secret(int(credential_id))
             except ValueError as exc:
                 raise SessionConfigurationError(str(exc)) from exc
+        # New sessions pick the default credential in ``register``; a row that
+        # lost its credential must fail closed instead of silently borrowing
+        # a different API identity.
         tg = self.config.telegram
         if tg.api_id and tg.api_hash:
             return int(tg.api_id), str(tg.api_hash)
@@ -336,11 +340,19 @@ class SessionManager:
 
     # ----------------------------------------------------------------- writes
 
-    def register(self, label: str, *, credential_id: int, tunnel_profile_id: int | None = None,
+    def register(self, label: str, *, credential_id: int | None = None,
+                 tunnel_profile_id: int | None = None,
                  phone: str = "", actor: str = "manager") -> dict[str, Any]:
         label = (label or "").strip()
         if not label:
             raise SessionError("session label cannot be empty")
+        if credential_id is None:
+            default = self.api_credentials.default()
+            if default is None:
+                raise SessionError(
+                    "هیچ اعتبارنامهٔ API فعالی ثبت نشده است؛ مدیر باید یک‌بار آن را اضافه کند"
+                )
+            credential_id = int(default["id"])
         credential = self.api_credentials.get(int(credential_id))
         if credential is None:
             raise SessionError(f"API credential #{credential_id} not found")
@@ -525,6 +537,124 @@ class SessionManager:
             return {"id": int(account_id), "ok": False, "status": STATUS_ERROR,
                     "error": str(exc), "retry_after": 0}
         return {"id": int(account_id), "ok": True, "status": STATUS_AUTHORIZED, **info}
+
+    # ------------------------------------------------------- step-by-step login
+
+    async def start_login(self, account_id: int, phone: str) -> dict[str, Any]:
+        """Send a login code and keep the client open for the next step."""
+        account_id = int(account_id)
+        account = self._account(account_id)
+        number = "".join(ch for ch in str(phone or "") if ch.isdigit() or ch == "+")
+        if len(number.lstrip("+")) < 8:
+            raise SessionError("شمارهٔ تلفن معتبر نیست")
+        if account_id in self._open or account_id in self._logins:
+            raise SessionBusy(f"session #{account_id} already has an active login")
+        client = self.build_client(account_id)
+        self._open[account_id] = client
+        self._logins[account_id] = {"client": client, "phone": number, "hash": ""}
+        try:
+            await client.connect()
+            sent = await client.send_code_request(number)
+            self._logins[account_id]["hash"] = str(
+                getattr(sent, "phone_code_hash", "") or ""
+            )
+        except Exception as exc:
+            self._logins.pop(account_id, None)
+            self._open.pop(account_id, None)
+            try:
+                await client.disconnect()
+            except Exception:  # noqa: BLE001 - best effort cleanup
+                pass
+            failure = classify_failure(exc)
+            self.mark_health(
+                account_id, failure.status, failure.message,
+                retry_after=failure.retry_after, actor="bot",
+            )
+            raise SessionUnavailable(
+                failure.status, failure.message, failure.retry_after
+            ) from exc
+        self._audit("session_code_sent", account_id, {}, actor="bot")
+        return {
+            "id": account_id,
+            "status": "code_sent",
+            "phone_masked": mask_phone(number),
+        }
+
+    async def submit_code(self, account_id: int, code: str) -> dict[str, Any]:
+        """Submit an OTP; return password_needed or the authorized account."""
+        account_id = int(account_id)
+        state = self._logins.get(account_id)
+        if state is None:
+            raise SessionError("درخواست ورود فعالی برای این سشن نیست؛ دوباره شروع کنید")
+        digits = "".join(ch for ch in str(code or "") if ch.isdigit())
+        if len(digits) < 4:
+            raise SessionError("کد ورود باید ۵ رقم باشد")
+        client = state["client"]
+        try:
+            await client.sign_in(
+                phone=state["phone"], code=digits,
+                phone_code_hash=state["hash"] or None,
+            )
+        except Exception as exc:
+            if type(exc).__name__ == "SessionPasswordNeededError":
+                return {"id": account_id, "status": "password_needed"}
+            failure = classify_failure(exc)
+            raise SessionUnavailable(
+                failure.status, failure.message, failure.retry_after
+            ) from exc
+        return await self._finish_login(account_id)
+
+    async def submit_password(self, account_id: int, password: str) -> dict[str, Any]:
+        account_id = int(account_id)
+        state = self._logins.get(account_id)
+        if state is None:
+            raise SessionError("درخواست ورود فعالی برای این سشن نیست؛ دوباره شروع کنید")
+        if not str(password or ""):
+            raise SessionError("رمز دو مرحله‌ای خالی است")
+        try:
+            await state["client"].sign_in(password=str(password))
+        except Exception as exc:
+            failure = classify_failure(exc)
+            raise SessionUnavailable(
+                failure.status, failure.message, failure.retry_after
+            ) from exc
+        return await self._finish_login(account_id)
+
+    async def _finish_login(self, account_id: int) -> dict[str, Any]:
+        state = self._logins.get(account_id)
+        if state is None:
+            raise SessionError("درخواست ورود فعالی برای این سشن نیست")
+        client = state["client"]
+        try:
+            if not await client.is_user_authorized():
+                raise SessionConfigurationError("ورود کامل نشد؛ سشن مجاز نیست")
+            info = await _describe(client)
+            self.mark_health(account_id, STATUS_AUTHORIZED, actor="bot")
+            self._audit(
+                "session_login", account_id,
+                {"account_id": info["account_id"], "username": info["username"]},
+                actor="bot",
+            )
+            return {"id": account_id, "ok": True, **info}
+        finally:
+            self._logins.pop(account_id, None)
+            self._open.pop(account_id, None)
+            try:
+                await client.disconnect()
+            except Exception:  # noqa: BLE001 - best effort cleanup
+                pass
+
+    async def cancel_login(self, account_id: int) -> bool:
+        account_id = int(account_id)
+        state = self._logins.pop(account_id, None)
+        self._open.pop(account_id, None)
+        if state is None:
+            return False
+        try:
+            await state["client"].disconnect()
+        except Exception:  # noqa: BLE001 - a dead socket is already closed
+            pass
+        return True
 
     async def login(self, account_id: int, phone: str = "", *,
                     code_callback: Callable[[], str] | None = None,

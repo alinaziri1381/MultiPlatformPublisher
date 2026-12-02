@@ -72,7 +72,7 @@ class _TunnelStream(httpcore.NetworkStream):
         try:
             self._sock.settimeout(timeout)
             return self._sock.recv(max_bytes)
-        except socket.timeout as exc:
+        except TimeoutError as exc:
             raise httpcore.ReadTimeout(str(exc)) from exc
         except OSError as exc:
             raise httpcore.ReadError(str(exc)) from exc
@@ -81,7 +81,7 @@ class _TunnelStream(httpcore.NetworkStream):
         try:
             self._sock.settimeout(timeout)
             self._sock.sendall(buffer)
-        except socket.timeout as exc:
+        except TimeoutError as exc:
             raise httpcore.WriteTimeout(str(exc)) from exc
         except OSError as exc:
             raise httpcore.WriteError(str(exc)) from exc
@@ -132,7 +132,7 @@ class _Socks5Backend(httpcore.NetworkBackend):
     ) -> httpcore.NetworkStream:
         try:
             sock = self.proxy.connect(host, port, timeout)
-        except socket.timeout as exc:
+        except TimeoutError as exc:
             raise httpcore.ConnectTimeout(str(exc)) from exc
         except OSError as exc:
             # A dead loopback listener lands here: the caller renders

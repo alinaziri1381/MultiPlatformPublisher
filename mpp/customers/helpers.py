@@ -16,6 +16,7 @@ from typing import Any
 
 from ..database.clock import utcnow
 from ..database.models import Bot, Destination, Helper, HelperTask
+from ..identity import helper_label
 
 PROMO_CODE = "HELP-2026"
 BATCH_SIZE = 5
@@ -91,6 +92,7 @@ class HelperService:
     def _row(helper: Helper) -> dict[str, Any]:
         return {
             "id": int(helper.id),
+            "name": helper_label(helper),
             "telegram_user_id": helper.telegram_user_id,
             "username": helper.username or "",
             "full_name": helper.full_name or "",
@@ -241,7 +243,7 @@ class HelperService:
                 {
                     "id": int(task.id),
                     "helper_id": int(helper.id),
-                    "helper": helper.username or helper.telegram_user_id,
+                    "helper": helper_label(helper),
                     "destination_id": int(destination.id),
                     "account_id": int(destination.assigned_account_id or 0),
                     "destination": destination.title or destination.external_id,

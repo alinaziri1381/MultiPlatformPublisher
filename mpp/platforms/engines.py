@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import urllib.error
@@ -30,6 +31,8 @@ from .contract import (
     ProcessedMedia,
     is_story_target,
 )
+
+log = logging.getLogger(__name__)
 
 TELEGRAM_CHAT_RE = re.compile(r"^(@[A-Za-z][\w]{3,}|-?\d{5,}|https?://t\.me/\S+)$")
 
@@ -86,8 +89,7 @@ class TelegramPlatformAdapter(BasePlatformAdapter):
 
     def validate_destination(self, destination_id: str) -> bool:
         value = _clean(destination_id)
-        if value.startswith("-100"):
-            value = value[4:]
+        value = value.removeprefix("-100")
         if value.startswith("@"):
             return len(value) >= 5
         if value.lstrip("-").isdigit():
@@ -489,14 +491,15 @@ def build_platform_adapters(config, adapters: dict[str, Any],
             continue
         try:
             engines[name] = factory()
-        except Exception:  # noqa: BLE001 - an optional engine must not break startup
+        except Exception:  # an optional engine must not break startup
+            log.debug("optional engine %s failed to build", name, exc_info=True)
             continue
     return engines
 
 
 __all__ = [
-    "InstagramPlatformAdapter",
     "PLATFORM_ENGINES",
+    "InstagramPlatformAdapter",
     "RubikaPlatformAdapter",
     "TelegramPlatformAdapter",
     "build_platform_adapters",

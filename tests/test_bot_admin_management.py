@@ -164,7 +164,7 @@ def test_admin_imports_a_tunnel_config_from_chat_and_manages_it(app):
     assert profiles[0]["server_host"] == "example.com"
     assert any("1 کانفیگ ثبت شد" in text for text in _texts(bot.sent))
 
-    _callback(bot, ADMIN, "adm:tun:p:%d" % profiles[0]["id"])
+    _callback(bot, ADMIN, f"adm:tun:p:{profiles[0]['id']}")
     callbacks = [b.get("callback_data") for b in _flat(bot.edits[-1][1])]
     profile_id = profiles[0]["id"]
     assert f"adm:tun:use:{profile_id}" in callbacks

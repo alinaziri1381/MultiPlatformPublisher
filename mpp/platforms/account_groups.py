@@ -19,8 +19,9 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -303,7 +304,7 @@ async def _scan(config, *, limit: int = 0, include_channels: bool = True,
     finally:
         try:
             await client.disconnect()
-        except Exception:  # noqa: BLE001 - a dead socket is not fatal
+        except Exception:
             log.debug("account scan client did not disconnect cleanly", exc_info=True)
 
     counts = summarize(rows)

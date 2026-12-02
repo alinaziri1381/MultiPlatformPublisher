@@ -115,9 +115,9 @@ def telethon_transport(config: AppConfig) -> tuple[Any, Any]:
     return proxy, connection
 
 
-def _client(config: AppConfig):
+def _client(config: AppConfig, api_pair: tuple[int, str] | None = None):
     """Build a Telethon client bound to the local session file."""
-    api_id, api_hash = _require_config(config)
+    api_id, api_hash = api_pair or _require_config(config)
     try:
         from telethon import TelegramClient
     except ImportError as exc:  # pragma: no cover - depends on the install
@@ -217,7 +217,7 @@ async def _status(config: AppConfig) -> SessionStatus:
     finally:
         try:
             await client.disconnect()
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.debug("client disconnect failed during session check", exc_info=True)
 
 
@@ -240,7 +240,7 @@ async def _logout(config: AppConfig) -> bool:
         if client is not None:
             try:
                 await client.disconnect()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 log.debug("client disconnect failed during logout", exc_info=True)
 
     removed = False
@@ -305,10 +305,11 @@ def login(config: AppConfig, phone: str = "") -> dict[str, Any]:
     return asyncio.run(_login(config, phone))
 
 
-def build_client(config: AppConfig):
+def build_client(config: AppConfig, api_pair: tuple[int, str] | None = None):
     """A Telethon client for a step-by-step (non-interactive) login flow."""
-    _require_config(config)
-    return _client(config)
+    if api_pair is None:
+        _require_config(config)
+    return _client(config, api_pair)
 
 
 

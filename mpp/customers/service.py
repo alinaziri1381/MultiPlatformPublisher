@@ -41,6 +41,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from ..database.clock import utcnow
+from ..identity import customer_label
 from ..database.models import (
     AuditLog,
     CreditTransaction,
@@ -231,7 +232,9 @@ class CustomerService:
         return {
             "id": customer.id,
             "code": customer.code,
-            "name": customer.display_name or customer.code,
+            "name": customer_label(customer),
+            "display_name": customer.display_name or "",
+            "phone_number": customer.phone_number or "",
             "status": customer.status,
             "status_fa": STATUS_FA.get(customer.status, customer.status),
             "active": customer.status == "active",
@@ -423,6 +426,66 @@ class CustomerService:
         return {"rolled": rolled, "daily_rolled": daily_rolled, "reminders": len(created)}
 
     # ----------------------------------------------------------------- writes
+
+    def set_display_name(
+        self, customer_id: int, display_name: str, *, actor: str = "manager"
+    ) -> dict[str, Any]:
+        """Owner-chosen alias; it survives later Telegram name refreshes."""
+        name = " ".join(str(display_name or "").split()).strip()
+        if not name:
+            raise CustomerError("نام نمایشی نمی‌تواند خالی باشد")
+        before = self.get_customer(customer_id)
+        if before is None:
+            raise CustomerError("مشتری پیدا نشد")
+        with self.db.session() as session:
+            customer = session.get(Customer, int(customer_id))
+            customer.display_name = name[:256]
+            session.commit()
+        self._change_audit(
+            "customer_display_name_changed", customer_id,
+            {"display_name": before.get("display_name", "")},
+            {"display_name": name[:256]},
+            actor=actor,
+        )
+        return self.get_customer(customer_id) or {}
+
+    def update_profile(
+        self,
+        customer_id: int,
+        *,
+        full_name: str | None = None,
+        username: str | None = None,
+        phone_number: str | None = None,
+        actor: str = "customer",
+    ) -> dict[str, Any]:
+        """Update contact fields from onboarding without creating a new person."""
+        before = self.get_customer(customer_id)
+        if before is None:
+            raise CustomerError("مشتری پیدا نشد")
+        changes: dict[str, Any] = {}
+        with self.db.session() as session:
+            customer = session.get(Customer, int(customer_id))
+            if full_name is not None and full_name.strip():
+                name = " ".join(full_name.split()).strip()[:256]
+                if customer.display_name != name:
+                    changes["display_name"] = name
+                    customer.display_name = name
+            if username is not None:
+                value = " ".join(username.split()).strip().lstrip("@")[:128]
+                if customer.telegram_username != value:
+                    changes["telegram_username"] = value
+                    customer.telegram_username = value
+            if phone_number is not None and phone_number.strip():
+                value = "".join(
+                    ch for ch in phone_number if ch.isdigit() or ch == "+"
+                )[:32]
+                if customer.phone_number != value:
+                    changes["phone_number"] = value
+                    customer.phone_number = value
+            session.commit()
+        if changes:
+            self._audit("customer_profile_updated", customer_id, changes, actor=actor)
+        return self.get_customer(customer_id) or {}
 
     def create_customer(
         self,
@@ -984,8 +1047,11 @@ class CustomerService:
             "customer_id": row["id"],
             "code": row["code"],
             "name": row["name"],
+            "display_name": row.get("display_name") or "",
             "telegram_user_id": row.get("telegram_user_id") or "",
             "telegram_username": row.get("telegram_username") or "",
+            "phone_number": row.get("phone_number") or "",
+            "phone_number": row.get("phone_number") or "",
             "source_channel_ref": row.get("source_channel_ref") or "",
             "source_channel_status": row.get("source_channel_status") or "",
             "onboarding_required": bool(row.get("onboarding_required")),
@@ -1088,7 +1154,7 @@ class CustomerService:
     def set_expiration_date(self, customer_id: int, expires_at_iso: str, *,
                             actor: str = "admin") -> dict[str, Any]:
         try:
-            parsed = datetime.fromisoformat(str(expires_at_iso).replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(str(expires_at_iso))
         except ValueError:
             raise CustomerError("تاریخ انقضا معتبر نیست (YYYY-MM-DD) یا ISO)") from None
         with self.db.session() as session:

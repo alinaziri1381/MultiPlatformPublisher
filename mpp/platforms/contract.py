@@ -20,10 +20,11 @@ error policy stay exactly as they were.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 STORY_TARGETS = frozenset({"story", "stories", "9:16", "vertical", "portrait"})
 
@@ -61,7 +62,7 @@ class ContentPayload:
         title: str = "",
         source_ref: str = "",
         metadata: dict[str, Any] | None = None,
-    ) -> "ContentPayload":
+    ) -> ContentPayload:
         return cls(
             text=str(text or ""),
             caption=str(caption or ""),
@@ -130,11 +131,11 @@ class DeliveryResult:
     retry_after: int = 0
 
     @classmethod
-    def published(cls, remote_id: str = "") -> "DeliveryResult":
+    def published(cls, remote_id: str = "") -> DeliveryResult:
         return cls(ok=True, status="published", remote_id=str(remote_id or ""))
 
     @classmethod
-    def failed(cls, code: str, text: str = "", *, retry_after: int = 0) -> "DeliveryResult":
+    def failed(cls, code: str, text: str = "", *, retry_after: int = 0) -> DeliveryResult:
         return cls(
             ok=False,
             status="failed",
@@ -144,14 +145,14 @@ class DeliveryResult:
         )
 
     @classmethod
-    def needs_review(cls, code: str, text: str = "") -> "DeliveryResult":
+    def needs_review(cls, code: str, text: str = "") -> DeliveryResult:
         return cls(
             ok=False, status="needs_manager_review",
             error_code=str(code or "NEEDS_REVIEW"), error_text=str(text or ""),
         )
 
     @classmethod
-    def from_publish_result(cls, result) -> "DeliveryResult":
+    def from_publish_result(cls, result) -> DeliveryResult:
         status = str(getattr(result, "status", "") or "failed")
         error_code = str(getattr(result, "error_code", "") or "")
         if status in {"needs_manager_review", "needs_review"}:
@@ -226,18 +227,18 @@ class BasePlatformAdapter(ABC):
     # -------------------------------------------------------------- helpers
     @staticmethod
     def _now() -> str:
-        return datetime.now(timezone.utc).isoformat(timespec="seconds")
+        return datetime.now(UTC).isoformat(timespec="seconds")
 
     def __repr__(self) -> str:  # pragma: no cover - diagnostics only
         return f"<{type(self).__name__} platform={self.platform} enabled={self.enabled}>"
 
 
 __all__ = [
+    "STORY_TARGETS",
     "BasePlatformAdapter",
     "ContentPayload",
     "DeliveryResult",
     "HealthStatus",
     "ProcessedMedia",
-    "STORY_TARGETS",
     "is_story_target",
 ]

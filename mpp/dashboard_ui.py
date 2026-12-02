@@ -375,7 +375,7 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
         <div class="panel">
           <div class="head"><b>فهرست مشتریان</b><span class="note" id="customersCount">—</span></div>
           <div class="toolbar"><input type="search" data-search="customerBody" placeholder="جستجو در کد/نام…"></div>
-          <div class="table-wrap"><table><thead><tr><th>#</th><th>کد</th><th>وضعیت</th><th>پلن</th><th>اعتبار</th><th>گروه‌ها</th><th>دقیقه</th><th>عملیات</th></tr></thead><tbody id="customerBody"></tbody></table></div>
+          <div class="table-wrap"><table><thead><tr><th>نام مشتری</th><th>وضعیت</th><th>پلن</th><th>اعتبار</th><th>گروه‌ها</th><th>دقیقه</th><th>عملیات</th></tr></thead><tbody id="customerBody"></tbody></table></div>
         </div>
       </section>
 
@@ -533,7 +533,7 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
         <div class="panel">
           <div class="head"><b>نمای سهمیه‌ها</b></div>
           <div class="toolbar"><input type="search" data-search="quotaBody" placeholder="جستجو…"></div>
-          <div class="table-wrap"><table><thead><tr><th>کد</th><th>اعتبار</th><th>ارسال کل</th><th>سهمیه روزانه</th><th>مصرف امروز</th></tr></thead><tbody id="quotaBody"></tbody></table></div>
+          <div class="table-wrap"><table><thead><tr><th>نام مشتری</th><th>اعتبار</th><th>ارسال کل</th><th>سهمیه روزانه</th><th>مصرف امروز</th></tr></thead><tbody id="quotaBody"></tbody></table></div>
         </div>
       </section>
 
@@ -839,7 +839,7 @@ document.addEventListener('change',function(e){
 function fillCustomerSelects(d){
   ['quotaCustomer','quotaCustomer2','groupCustomer','chainCustomer',
    'onbCustomer','onbConsentCustomer','onbBotCustomer','routeCustomer'].forEach(function(id){
-    fillSelect(id,d.customers,'customer_id','code','انتخاب مشتری…');
+    fillSelect(id,d.customers,'customer_id','name','انتخاب مشتری…');
   });
   fillSelect('botAdminBot',d.bots,'id','label','انتخاب ربات…');
   fillSelect('destImportBot',d.bots,'id','label','ربات مدیر (خودکار)');
@@ -1072,19 +1072,21 @@ function renderCustomers(d){
   const body=document.getElementById('customerBody'); if(!body) return;
   const items=rows(d.customers);
   body.innerHTML=items.length?items.map(function(c){
-    return '<tr><td>'+num(c.customer_id)+'</td><td><b>'+esc(c.code)+'</b><span class="sub sub-fa">'+esc(c.name||'')+'</span></td>'+
+    const sub=[c.telegram_username?('@'+c.telegram_username):'',c.phone_number||''].filter(Boolean).join(' · ');
+    return '<tr><td><b>'+esc(c.name||'مشتری بدون نام')+'</b><span class="sub sub-fa">'+esc(sub||c.code||'')+'</span></td>'+
       '<td>'+statusBadge(c.subscription_status)+'</td><td>'+esc(c.plan_code||'—')+'</td>'+
       '<td class="mono">'+num(c.credit_balance)+'</td>'+
       '<td class="mono">'+num(c.selected_groups)+'/'+esc(c.max_destinations||'∞')+'</td>'+
       '<td class="mono">'+num(c.daily_sent_count)+'/'+esc(c.daily_quota||'∞')+'</td>'+
       '<td class="actions">'+
         '<button class="btn sm" data-act="customer-credit" data-id="'+attr(c.customer_id)+'">اعتبار</button>'+
+        '<button class="btn sm" data-act="customer-rename" data-id="'+attr(c.customer_id)+'" data-name="'+attr(c.name||'')+'">نام</button>'+
         '<button class="btn sm" data-act="customer-status" data-id="'+attr(c.customer_id)+'" data-status="'+attr(c.subscription_status)+'">'+(c.subscription_status==='active'?'تعلیق':'فعال')+'</button>'+
         '<button class="btn sm" data-act="customer-plan" data-id="'+attr(c.customer_id)+'" data-plan="'+attr(c.plan_code||'')+'">پلن</button>'+
         '<button class="btn sm" data-act="customer-extend" data-id="'+attr(c.customer_id)+'">تمدید</button>'+
         '<button class="btn sm" data-act="customer-daily" data-id="'+attr(c.customer_id)+'">سهمیه روز</button>'+
       '</td></tr>';
-  }).join(''):emptyRow(8);
+  }).join(''):emptyRow(7);
   const c=document.getElementById('customersCount');
   if(c) c.textContent=num(items.length)+' مشتری';
 }
@@ -1227,7 +1229,7 @@ function renderQuota(d){
   const body=document.getElementById('quotaBody'); if(!body) return;
   const items=rows(d.customers);
   body.innerHTML=items.length?items.map(function(c){
-    return '<tr><td class="mono">'+esc(c.code)+'</td><td class="mono">'+num(c.credit_balance)+'</td>'+
+    return '<tr><td><b>'+esc(c.name||'مشتری بدون نام')+'</b></td><td class="mono">'+num(c.credit_balance)+'</td>'+
       '<td class="mono">'+num(c.total_sent_count)+'</td>'+
       '<td class="mono">'+esc(c.daily_quota||'∞')+'</td><td class="mono">'+num(c.daily_sent_count)+'</td></tr>';
   }).join(''):emptyRow(5);
@@ -1704,6 +1706,12 @@ async function handleAct(act,el){
       if(!confirm(next==='suspended'?'این مشتری تعلیق شود؟':'این مشتری فعال شود؟')) return;
       await post('/api/console/customer-status',{customer_id:Number(id),status:next});
       toast('وضعیت مشتری تغییر کرد','ok');await refresh();return;
+    }
+    if(act==='customer-rename'){
+      const name=prompt('نام نمایشی دلخواه این مشتری:',el.dataset.name||'');
+      if(!name||!name.trim()) return;
+      await post('/api/console/rename-customer',{customer_id:Number(id),name:name.trim()});
+      toast('نام نمایشی ذخیره شد','ok');await refresh();return;
     }
     if(act==='customer-plan'){
       const current=el.dataset.plan||'';

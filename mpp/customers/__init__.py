@@ -10,9 +10,9 @@ from .service import CREDIT_UNIT_FA, CustomerError, CustomerService
 __all__ = [
     "CREDIT_UNIT_FA",
     "DEFAULT_PLANS",
+    "PAYMENT_SETTINGS_KEY",
     "CustomerError",
     "CustomerService",
-    "PAYMENT_SETTINGS_KEY",
     "PaymentError",
     "PaymentService",
     "PlansError",

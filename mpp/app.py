@@ -2158,7 +2158,14 @@ class App:
         return True
 
     def audit_rows(self, limit: int = 50) -> list[dict[str, Any]]:
-        from .database import AuditLog
+        from .database import AuditLog, Customer
+        from .identity import (
+            TARGET_FA,
+            audit_actor,
+            customer_label,
+            destination_label,
+            helper_label,
+        )
 
         with self.db.session() as session:
             rows = (
@@ -2167,12 +2174,35 @@ class App:
                 .limit(limit)
                 .all()
             )
+            def label_for(target_type: str, target_id: str) -> str:
+                if not target_type:
+                    return ""
+                if target_type == "customer" and str(target_id).isdigit():
+                    row = session.get(Customer, int(target_id))
+                    return customer_label(row) if row is not None else "مشتری"
+                if target_type == "helper" and str(target_id).isdigit():
+                    from .database import Helper
+
+                    row = session.get(Helper, int(target_id))
+                    return helper_label(row) if row is not None else "همکار"
+                if target_type == "destination" and str(target_id).isdigit():
+                    from .database import Destination
+
+                    row = session.get(Destination, int(target_id))
+                    return destination_label(row) if row is not None else "مقصد"
+                if target_type == "telegram_session" and str(target_id).isdigit():
+                    from .database import Account
+
+                    row = session.get(Account, int(target_id))
+                    return (row.label or "سشن تلگرام") if row is not None else "سشن تلگرام"
+                return TARGET_FA.get(target_type, target_type)
+
             return [
                 {
                     "id": r.id,
-                    "actor": r.actor,
+                    "actor": audit_actor(r.actor),
                     "action": r.action,
-                    "target": f"{r.target_type}#{r.target_id}" if r.target_type else "",
+                    "target": label_for(r.target_type or "", r.target_id or ""),
                     "detail": r.detail_json,
                     "created_at": str(r.created_at),
                 }

@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import stat
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -82,7 +82,7 @@ def write_meta(config, payload: dict[str, Any]) -> Path:
     meta = {
         "kind": payload.get("kind", ""),
         "core": payload.get("core", ""),
-        "imported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "imported_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "socks_port": int(payload.get("socks_port") or 0),
         "http_port": int(payload.get("http_port") or 0),
     }

@@ -39,7 +39,7 @@ class ApiCredentialService:
     # ------------------------------------------------------------------ utils
 
     def _aad(self, label: str) -> bytes:
-        return f"apicred:{label}".encode("utf-8")
+        return f"apicred:{label}".encode()
 
     def _audit(self, action: str, target: Any, detail: dict[str, Any] | None = None,
                actor: str = "manager") -> None:
@@ -81,6 +81,26 @@ class ApiCredentialService:
         with self.db.session() as session:
             rows = session.query(ApiCredential).order_by(ApiCredential.id).all()
             return [self._row(row) for row in rows]
+
+    def default(self) -> dict[str, Any] | None:
+        """The first enabled pair: used when a login screen supplies no API id."""
+        with self.db.session() as session:
+            row = (
+                session.query(ApiCredential)
+                .filter(ApiCredential.enabled.is_(True))
+                .order_by(ApiCredential.id)
+                .first()
+            )
+            return self._row(row) if row is not None else None
+
+    def default_secret(self) -> tuple[int, str] | None:
+        row = self.default()
+        if row is None:
+            return None
+        try:
+            return self.secret(int(row["id"]))
+        except CredentialError:
+            return None
 
     def get(self, credential_id: int) -> dict[str, Any] | None:
         with self.db.session() as session:

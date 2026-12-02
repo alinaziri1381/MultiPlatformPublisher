@@ -11,11 +11,9 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-
 from mpp.platforms.telegram.user_adapter import TelegramUserAdapter
 from mpp.platforms.telegram_bot import TelegramBotAdapter
 from tests.conftest import make_config
-
 
 # --------------------------------------------------------------------- Bot API
 
@@ -76,7 +74,7 @@ def test_bot_group_with_closed_send_permission_is_denied():
 # ----------------------------------------------------------- personal account
 
 
-class Channel:  # noqa: D101 - name is read by _entity_kind
+class Channel:
     def __init__(self, *, broadcast=True, megagroup=False, default_banned_rights=None):
         self.broadcast = broadcast
         self.megagroup = megagroup
@@ -84,7 +82,7 @@ class Channel:  # noqa: D101 - name is read by _entity_kind
         self.username = ""
 
 
-class Chat:  # noqa: D101
+class Chat:
     def __init__(self, *, default_banned_rights=None):
         self.default_banned_rights = default_banned_rights
         self.username = ""

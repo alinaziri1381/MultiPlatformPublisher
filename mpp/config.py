@@ -235,6 +235,19 @@ class MaintenanceConfig:
 
 
 @dataclass(frozen=True)
+class CanaryConfig:
+    """Opt-in live acceptance test. Disabled and unset by default.
+
+    The two ids must name a dedicated test channel/group. Any id that also
+    exists as a real source or destination is refused by the runner.
+    """
+
+    enabled: bool = False
+    channel_id: str = ""
+    group_id: str = ""
+
+
+@dataclass(frozen=True)
 class AppConfig:
     root: Path
     data_dir: Path
@@ -255,6 +268,7 @@ class AppConfig:
     # Local tunnel listener; disabled unless [proxy] enabled = true.
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     maintenance: MaintenanceConfig = field(default_factory=MaintenanceConfig)
+    canary: CanaryConfig = field(default_factory=CanaryConfig)
 
 
 def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -282,6 +296,7 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
     backup = _section(data, "backup")
     log = _section(data, "logging")
     maint = _section(data, "maintenance")
+    canary = _section(data, "canary")
 
     proxy = ProxyConfig(
         enabled=_as_bool(px.get("enabled"), False),
@@ -429,6 +444,11 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
                 1.0, _as_float(maint.get("recheck_max_age_hours"), 24.0)
             ),
             recheck_retry_cap=max(1, _as_int(maint.get("recheck_retry_cap"), 3)),
+        ),
+        canary=CanaryConfig(
+            enabled=_as_bool(canary.get("enabled"), False),
+            channel_id=str(canary.get("channel_id", "") or "").strip(),
+            group_id=str(canary.get("group_id", "") or "").strip(),
         ),
     )
 

@@ -86,9 +86,8 @@ def test_start_routes_owner_and_customer_by_user_id(app):
     bot = _bot(app)
     _message(bot, CUSTOMER, "/start")
     text, markup = bot.sent[-1]
-    # A brand-new user is registered automatically and starts the funnel.
-    assert "اتصال و مدیریت ۲ ربات" in text
-    assert any(b.get("callback_data") == "cust:onb:slot:1" for b in _flat(markup))
+    # A brand-new user must complete the identity gate before the funnel.
+    assert "خوش آمدید" in text and "نام و نام خانوادگی" in text
     assert not any(b.get("callback_data", "").startswith("adm:") for b in _flat(markup))
 
     _message(bot, ADMIN, "/start")
@@ -97,7 +96,7 @@ def test_start_routes_owner_and_customer_by_user_id(app):
     callbacks = [b.get("callback_data") for b in _flat(markup)]
     assert callbacks == [
         "adm:customers", "adm:review", "adm:payq", "adm:paycfg", "adm:plans",
-        "adm:subs", "adm:monitor", "adm:tunnel", "adm:subbots", "adm:channel",
+        "adm:subs", "adm:monitor", "adm:tunnel", "adm:subbots", "adm:login", "adm:channel",
         "adm:ai", "adm:update", "adm:kill",
     ]
 
@@ -145,6 +144,9 @@ def _make_customer(app, user_id=CUSTOMER, credits=0):
         plan_code="basic",
     )
     app.onboarding.set_telegram_user_id(int(customer["id"]), str(user_id))
+    app.customers.update_profile(
+        int(customer["id"]), phone_number="+989120000002", actor="test"
+    )
     with app.db.session() as session:
         session.get(Customer, int(customer["id"])).onboarding_required = False
         session.commit()

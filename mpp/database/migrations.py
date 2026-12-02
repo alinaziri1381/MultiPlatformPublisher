@@ -12,7 +12,7 @@ from .models import Base
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 SCHEMA_NAME = "initial"
 
 
@@ -160,6 +160,15 @@ MIGRATIONS: list[tuple[int, str, callable]] = [
             conn,
             "deliveries",
             (("review_retries", "review_retries INTEGER NOT NULL DEFAULT 0"),),
+        ),
+    ),
+    (
+        23,
+        "customer_profile_phone",
+        lambda conn: _add_columns(
+            conn,
+            "customers",
+            (("phone_number", "phone_number VARCHAR(32)"),),
         ),
     ),
 ]

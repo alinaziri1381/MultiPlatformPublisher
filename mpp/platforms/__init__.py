@@ -4,8 +4,8 @@ import os
 
 from ..config import AppConfig
 from ..security import CryptoBox
-from .base import BaseAdapter, PreflightResult
 from .bale_rubika import BaleAdapter, RubikaAdapter
+from .base import BaseAdapter, PreflightResult
 from .contract import (
     BasePlatformAdapter,
     ContentPayload,
@@ -23,31 +23,31 @@ from .engines import (
 )
 from .instagram import InstagramAdapter
 from .mock import MockAdapter
-from .telegram.telegram_user_adapter_alias import TelegramUserAdapter  # noqa: F401
+from .telegram.telegram_user_adapter_alias import TelegramUserAdapter
 from .telegram_bot import TelegramAPIError, TelegramBotAdapter
 
 __all__ = [
+    "PLATFORM_ENGINES",
+    "BaleAdapter",
     "BaseAdapter",
-    "PreflightResult",
     "BasePlatformAdapter",
     "ContentPayload",
-    "ProcessedMedia",
     "DeliveryResult",
     "HealthStatus",
-    "TelegramPlatformAdapter",
+    "InstagramAdapter",
     "InstagramPlatformAdapter",
+    "MockAdapter",
+    "PreflightResult",
+    "ProcessedMedia",
+    "RubikaAdapter",
     "RubikaPlatformAdapter",
-    "PLATFORM_ENGINES",
+    "TelegramAPIError",
+    "TelegramBotAdapter",
+    "TelegramPlatformAdapter",
+    "TelegramUserAdapter",
+    "build_adapters",
     "build_platform_adapters",
     "register_engine",
-    "MockAdapter",
-    "TelegramBotAdapter",
-    "TelegramAPIError",
-    "TelegramUserAdapter",
-    "InstagramAdapter",
-    "BaleAdapter",
-    "RubikaAdapter",
-    "build_adapters",
 ]
 
 

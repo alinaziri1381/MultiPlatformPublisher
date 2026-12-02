@@ -635,26 +635,14 @@ def _console_payload(app: App) -> dict[str, Any]:
 
 
 def _audit_rows(app: App, limit: int = 100) -> list[dict[str, Any]]:
-    from sqlalchemy import desc
-
-    from .database.models import AuditLog
-
-    with app.db.session() as session:
-        rows = session.query(AuditLog).order_by(desc(AuditLog.id)).limit(limit).all()
-        return [
-            {
-                "id": int(row.id),
-                "created_at": row.created_at.isoformat() if row.created_at else "",
-                "actor": row.actor or "",
-                "action": row.action or "",
-                "customer_id": row.customer_id,
-                "target": f"{row.target_type or ''}:{row.target_id or ''}",
-                "previous_value": row.previous_value or "",
-                "new_value": row.new_value or "",
-                "detail": row.detail_json or "{}",
-            }
-            for row in rows
-        ]
+    rows = app.audit_rows(limit=limit)
+    for row in rows:
+        row["created_at"] = str(row.get("created_at") or "")
+        row.setdefault("customer_id", None)
+        row.setdefault("previous_value", "")
+        row.setdefault("new_value", "")
+        row["detail"] = row.get("detail") or "{}"
+    return rows
 
 
 def _command_center(app: App) -> dict[str, Any]:
@@ -702,8 +690,11 @@ class TelegramLoginFlow:
     and a masked phone number.
     """
 
-    def __init__(self, config) -> None:
+    def __init__(self, config, api_credentials=None) -> None:
         self.config = config
+        # Optional encrypted owner credential; the login form never asks for
+        # api_id/api_hash. The first enabled pair is used automatically.
+        self.api_credentials = api_credentials
         self._answers: queue.Queue[dict[str, Any]] = queue.Queue()
         self._lock = threading.Lock()
         self.state = "idle"
@@ -716,9 +707,12 @@ class TelegramLoginFlow:
     def start(self, phone: str = "") -> None:
         from .platforms import telegram_session
 
-        if not telegram_session.is_configured(self.config):
+        self._api_pair = None
+        if self.api_credentials is not None:
+            self._api_pair = self.api_credentials.default_secret()
+        if not telegram_session.is_configured(self.config) and self._api_pair is None:
             raise ValueError(
-                "telegram api_id/api_hash تنظیم نشده است؛ ابتدا در my.telegram.org اپ بسازید"
+                "اعتبارنامهٔ API فعالی ثبت نشده است؛ مدیر باید یک‌بار آن را اضافه کند"
             )
         number = (phone or getattr(self.config.telegram, "user_phone", "") or "").strip()
         if len("".join(ch for ch in number if ch.isdigit())) < 8:
@@ -757,7 +751,9 @@ class TelegramLoginFlow:
         answers = self._answers
 
         async def flow() -> None:
-            client = telegram_session.build_client(self.config)
+            client = telegram_session.build_client(
+                self.config, api_pair=getattr(self, "_api_pair", None)
+            )
             try:
                 await client.connect()
                 sent = await client.send_code_request(phone)
@@ -970,7 +966,7 @@ class DashboardServer:
         self._server: ThreadingHTTPServer | None = None
         self._tasks: dict[str, dict[str, Any]] = {}
         self._tasks_lock = threading.Lock()
-        self.login = TelegramLoginFlow(app.config)
+        self.login = TelegramLoginFlow(app.config, app.api_credentials)
 
     # ----------------------------------------------------------- task runner
 
@@ -1254,6 +1250,11 @@ class DashboardServer:
                     elif action == "customer-status":
                         result = app.customers.set_customer_status(
                             int(data["customer_id"]), str(data["status"]), actor=actor,
+                        )
+                    elif action == "rename-customer":
+                        result = app.customers.set_display_name(
+                            int(data["customer_id"]), str(data.get("name") or ""),
+                            actor=actor,
                         )
                     elif action == "plan":
                         result = app.customers.change_subscription_plan(

@@ -19,8 +19,9 @@ import asyncio
 import logging
 import threading
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any
 
 from .assistant import SUPPORT_HANDLE, SUPPORT_URL
 from .quota import QuotaVerdict
@@ -171,7 +172,7 @@ class AiSupportFlow:
     def ask_sync(self, user_id: Any, chat_id: Any, question: str, *,
                  history: Iterable[dict[str, str]] = ()) -> SupportReply:
         """Blocking bridge for the sub-bot poller thread."""
-        factory = lambda: self.ask(user_id, chat_id, question, history=history)  # noqa: E731
+        factory = lambda: self.ask(user_id, chat_id, question, history=history)
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -238,15 +239,15 @@ class AiSupportFlow:
                 f"customer:{user_id}", "ai_assistant_answered",
                 "ai_assistant", str(user_id), detail,
             )
-        except Exception:  # noqa: BLE001 - audit must not break an answer
-            pass
+        except Exception:  # audit must not break an answer
+            log.debug("AI support audit failed", exc_info=True)
 
 
 __all__ = [
-    "AiSupportFlow",
     "ANSWER_PREFIX",
     "FAILURE_TEXT",
     "SUPPORT_BUTTON",
+    "AiSupportFlow",
     "SupportReply",
     "quota_text",
     "support_markup",

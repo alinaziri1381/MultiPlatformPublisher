@@ -345,6 +345,33 @@ def cmd_check_access(args, config: AppConfig) -> int:
         app.close()
 
 
+def cmd_canary_test(args, config: AppConfig) -> int:
+    """Live acceptance test, isolated to the configured test channel/group."""
+    from .canary import CanaryError, CanaryRunner, report_text
+
+    app = App(config)
+    try:
+        runner = CanaryRunner(
+            app,
+            channel_id=getattr(args, "channel", "") or "",
+            group_id=getattr(args, "group", "") or "",
+        )
+        try:
+            report = asyncio.run(
+                runner.run(confirm_live=bool(getattr(args, "confirm_live", False)))
+            )
+        except CanaryError as exc:
+            print(f"canary refused: {exc}")
+            return 2
+        if getattr(args, "json", False):
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            print(report_text(report))
+        return 0 if report["ok"] or report["mode"] == "plan" else 2
+    finally:
+        app.close()
+
+
 def cmd_add_destination(args, config: AppConfig) -> int:
     app = App(config)
     account_id = args.account_id or app.manager_bot_account_id()
@@ -2425,13 +2452,11 @@ def cmd_add_rule(args, config: AppConfig) -> int:
 
 def cmd_audit(args, config: AppConfig) -> int:
     app = App(config)
-    with app.db.session() as session:
-        rows = session.query(AuditLog).order_by(AuditLog.id.desc()).limit(args.limit).all()
-        for row in rows:
-            print(
-                f"{row.created_at} | {row.actor} | {row.action} | "
-                f"{row.target_type}#{row.target_id} | {row.detail_json}"
-            )
+    for row in app.audit_rows(limit=args.limit):
+        print(
+            f"{row['created_at']} | {row['actor']} | {row['action']} | "
+            f"{row['target']} | {row['detail']}"
+        )
     app.close()
     return 0
 
@@ -2587,6 +2612,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.set_defaults(func=cmd_run)
     _jsonable(sub.add_parser("status", help="show status")).set_defaults(func=cmd_status)
+
+    canary = sub.add_parser(
+        "canary-test",
+        help="safe live acceptance test on the configured test channel/group",
+    )
+    canary.add_argument("--channel", default="", help="must equal [canary] channel_id")
+    canary.add_argument("--group", default="", help="must equal [canary] group_id")
+    canary.add_argument(
+        "--confirm-live", action="store_true",
+        help="required for real sends; without it only a plan is printed",
+    )
+    _jsonable(canary).set_defaults(func=cmd_canary_test)
 
     review = sub.add_parser("review", help="list deliveries needing review")
     review.add_argument("--limit", type=int, default=20)

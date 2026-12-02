@@ -437,7 +437,7 @@ def plans_view(app) -> tuple[str, dict[str, Any] | None]:
             plan for plan in app.plans.list_plans(include_inactive=False)
             if plan.get("active")
         ]
-    except Exception:  # noqa: BLE001 - a broken price table must not kill the bot
+    except Exception:
         log.warning("could not read the plans for a sub-bot", exc_info=True)
     if plans:
         for plan in plans[:12]:
@@ -451,8 +451,10 @@ def plans_view(app) -> tuple[str, dict[str, Any] | None]:
         lines.append("فهرست تعرفه‌ها هنوز تنظیم نشده است؛ با پشتیبانی رسمی هماهنگ کن.")
     lines += [
         "",
-        "برای خرید: پلن را انتخاب کن، مبلغ را کارت‌به‌کارت واریز کن و رسید را "
-        f"برای {SUPPORT_HANDLE} بفرست.",
+        (
+            "برای خرید: پلن را انتخاب کن، مبلغ را کارت‌به‌کارت واریز کن و رسید را "
+            f"برای {SUPPORT_HANDLE} بفرست."
+        ),
         f"🔗 {SUPPORT_URL}",
     ]
     markup = {

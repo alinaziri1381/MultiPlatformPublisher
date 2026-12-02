@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Phase 0 VPN isolation probe (Windows).
 
 Answers one question only: when this machine sends a packet to a Telegram
@@ -24,7 +23,7 @@ import socket
 import struct
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -45,7 +44,9 @@ def _powershell() -> str:
 def ps_json(command: str) -> object:
     ps = _powershell()
     cmd = [ps, "-NoProfile", "-NonInteractive", "-Command", command]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    proc = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=60, check=False
+    )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or f"PowerShell exit {proc.returncode}")
     raw = proc.stdout.strip()
@@ -107,7 +108,6 @@ def socks5_connect(proxy: str, dst_host: str, dst_port: int, timeout: float = 10
         if method == 0x02:
             if not user:
                 raise RuntimeError("proxy requires username/password")
-            raw = user.encode() + b"\x00" + (password or "").encode()
             sock.sendall(b"\x01" + bytes([len(user)]) + user.encode()
                          + bytes([len(password or "")]) + (password or "").encode())
             if sock.recv(2)[1] != 0x00:
@@ -183,7 +183,7 @@ def main() -> int:
             proxy_result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
     report = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "host": platform.node(),
         "read_only": True,
         "adapters": adapters,

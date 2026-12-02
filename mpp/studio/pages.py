@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import theme, widgets
+from ..identity import customer_label
 from .context import StudioContext
 from .formatting import fa_int, fa_money, since, timestamp, truncate
 from .widgets import Card, KeyValue, StatCard, Table
@@ -447,6 +448,12 @@ class AiPage(BasePage):
             stats.addWidget(card, 1)
         self.body.addLayout(stats)
 
+        self.hint = QLabel("")
+        self.hint.setWordWrap(True)
+        self.hint.setObjectName("StudioHint")
+        self.hint.setVisible(False)
+        self.body.addWidget(self.hint)
+
         columns = QHBoxLayout()
         columns.setSpacing(14)
 
@@ -585,6 +592,46 @@ class AiPage(BasePage):
         # Do not overwrite text while the owner is typing in the editor.
         if not self.prompt.hasFocus() and self.prompt.toPlainText() != prompt:
             self.prompt.setPlainText(prompt)
+        self._set_hint(self._guidance(ai, snapshot))
+
+    @staticmethod
+    def _guidance(ai: dict[str, Any], snapshot: dict[str, Any]) -> list[str]:
+        """Concrete next steps, so a network/TLS failure is never a dead end."""
+        tunnel = (snapshot.get("console") or {}).get("tunnel") or {}
+        error_text = str(tunnel.get("error") or "").upper()
+        notes: list[str] = []
+        if not ai.get("enabled"):
+            notes.append("دستیار خاموش است؛ برای پاسخ خودکار به مشتریان آن را روشن کنید.")
+        if not ai.get("api_key_present"):
+            notes.append(
+                "کلید API ثبت نشده است؛ با دکمهٔ «ثبت کلید API» آن را وارد کنید "
+                "(رمزنگاری‌شده ذخیره می‌شود)."
+            )
+        if "SSL" in error_text or "UNEXPECTED_EOF" in error_text:
+            notes.append(
+                "خطای TLS/SSL در مسیر تونل دیده شده (UNEXPECTED_EOF)؛ تونل ناپایدار است. "
+                "در صفحهٔ «شبکه و تونل» اتصال را دوباره برقرار کنید و «تست سلامت مسیر» بگیرید."
+            )
+        elif not tunnel.get("running"):
+            notes.append(
+                "تونل قطع است؛ بدون لیسنر محلی، درخواست‌های دستیار به‌صورت fail-closed رد می‌شوند. "
+                "در صفحهٔ «شبکه و تونل» اتصال را برقرار کنید."
+            )
+        if ai.get("api_key_present") and not tunnel.get("running") and ai.get("proxy_active"):
+            notes.append("دستیار از تونل استفاده می‌کند؛ تا اتصال تونل برقرار نشود پاسخ‌ها ناموفق‌اند.")
+        return notes
+
+    def _set_hint(self, notes: list[str]) -> None:
+        if not notes:
+            self.hint.setVisible(False)
+            self.hint.setText("")
+            return
+        self.hint.setText("\n".join(f"• {note}" for note in notes))
+        self.hint.setStyleSheet(
+            f"background: {theme.WARNING_BG}; color: {theme.WARNING_TEXT};"
+            "border-radius: 10px; padding: 10px 14px; font-size: 12px; font-weight: 700;"
+        )
+        self.hint.setVisible(True)
 
 
 # --------------------------------------------------------------------- network
@@ -721,7 +768,7 @@ class CustomersPage(BasePage):
             [
                 (
                     fa_int(row.get("customer_id")),
-                    truncate(row.get("name") or "—", 26),
+                    truncate(customer_label(row) or "—", 30),
                     str(row.get("plan_name") or row.get("plan_code") or "—"),
                     str(row.get("subscription_status") or "—"),
                     fa_int(row.get("credit_balance")),

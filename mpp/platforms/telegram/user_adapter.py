@@ -94,9 +94,10 @@ class TelegramUserAdapter(BaseAdapter):
         """False = fail closed (tunnel listener unreachable); never direct."""
         if not self.enabled:
             return False
-        if self.proxy_required and not listener_ready(self._proxy_host, self._proxy_port):
-            return False
-        return True
+        return not (
+            self.proxy_required
+            and not listener_ready(self._proxy_host, self._proxy_port)
+        )
 
     def _session(self) -> Path:
         from ..telegram_session import session_file
@@ -170,7 +171,7 @@ class TelegramUserAdapter(BaseAdapter):
                 from telethon.tl.functions.channels import GetParticipantRequest
 
                 result = await client(GetParticipantRequest(entity, "me"))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 if _not_participant(exc):
                     return "denied"
                 raise
@@ -217,7 +218,7 @@ class TelegramUserAdapter(BaseAdapter):
 
                 await client(GetParticipantRequest(entity, "me"))
                 return "permitted", ""
-            except Exception:
+            except Exception:  # noqa: BLE001 - Telethon's participant error varies
                 # Not a participant: the account can only read a public channel.
                 if getattr(entity, "username", ""):
                     return "permitted", "public source"
@@ -256,7 +257,7 @@ class TelegramUserAdapter(BaseAdapter):
         generic, status = telegram_error(None, name)
         return PublishResult(status=status, error_code=generic, error_text=f"{name}: {exc}")
 
-    async def forward(self, request: "SendRequest") -> PublishResult:
+    async def forward(self, request: SendRequest) -> PublishResult:
         if not request.source_ref or not request.source_message_ids:
             return PublishResult(
                 status="needs_manager_review",
@@ -300,7 +301,7 @@ class TelegramUserAdapter(BaseAdapter):
         )
         return PublishResult(status="published", remote_id=remote_id)
 
-    async def send(self, request: "SendRequest") -> PublishResult:
+    async def send(self, request: SendRequest) -> PublishResult:
         if not request.text.strip() and request.media_path is None and not request.media_paths:
             return PublishResult(
                 status="needs_manager_review",

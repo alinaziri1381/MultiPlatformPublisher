@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Phase 0 environment audit for MultiPlatformPublisher.
 
 Windows-first. Windows-only probes are skipped on other operating systems so
@@ -17,6 +16,7 @@ Exit code 0 = no hard failure, 1 = at least one hard failure.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
 import json
 import os
@@ -26,9 +26,10 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 MUTEX_NAME = "Global\\MultiPlatformPublisher_Phase0_Probe"
 
@@ -265,13 +266,13 @@ def check_mutex() -> dict[str, Any]:
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
         child_detected = proc.returncode == 0
     finally:
-        try:
+        # Ownership may not be ours when the mutex already existed.
+        with contextlib.suppress(Exception):
             k32.ReleaseMutex(handle)
-        except Exception:  # noqa: BLE001 - ownership may not be ours on reuse
-            pass
         k32.CloseHandle(handle)
 
     return result(
@@ -295,10 +296,14 @@ def check_vpn_adapters() -> dict[str, Any]:
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "Get-NetAdapter -IncludeHidden | Select-Object Name,InterfaceDescription,Status,ifIndex "
-        "| ConvertTo-Json -Compress",
+        (
+            "Get-NetAdapter -IncludeHidden | Select-Object "
+            "Name,InterfaceDescription,Status,ifIndex | ConvertTo-Json -Compress"
+        ),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    proc = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=60, check=False
+    )
     if proc.returncode != 0:
         return result(
             "check_vpn_adapters",
@@ -388,7 +393,7 @@ def run_audit(check_egress: bool, allow_non_windows: bool) -> dict[str, Any]:
     skipped = [c["check"] for c in checks if c["ok"] is None]
 
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "host": platform.node(),
         "platform": {
             "system": platform.system(),

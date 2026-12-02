@@ -21,9 +21,10 @@ other way round).
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Callable
+from typing import Any
 
 # Local hour at which the daily quota window rolls over (0 = midnight).
 DAILY_RESET_HOUR = max(0, min(23, int(os.environ.get("MPP_DAILY_RESET_HOUR", "0") or 0)))

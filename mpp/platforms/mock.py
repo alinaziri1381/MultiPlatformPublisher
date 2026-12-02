@@ -18,7 +18,7 @@ class MockAdapter(BaseAdapter):
     platform = "mock"
     supports_forward = True
 
-    def __init__(self, config: "MockConfig") -> None:
+    def __init__(self, config: MockConfig) -> None:
         super().__init__(True)
         self.config = config
         self._counter = 0
@@ -34,7 +34,7 @@ class MockAdapter(BaseAdapter):
             return "unknown"
         return "permitted"
 
-    async def forward(self, request: "SendRequest") -> PublishResult:
+    async def forward(self, request: SendRequest) -> PublishResult:
         """Simulates a real forward (source attribution preserved)."""
         self._counter += 1
         await asyncio.sleep(max(0, self.config.latency_ms) / 1000.0)
@@ -64,7 +64,7 @@ class MockAdapter(BaseAdapter):
 
         return PublishResult(status="published", remote_id=f"mock-fwd-{self._counter}")
 
-    async def send(self, request: "SendRequest") -> PublishResult:
+    async def send(self, request: SendRequest) -> PublishResult:
         self._counter += 1
         await asyncio.sleep(max(0, self.config.latency_ms) / 1000.0)
 

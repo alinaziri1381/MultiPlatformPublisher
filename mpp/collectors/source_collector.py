@@ -4,7 +4,7 @@ import json
 import logging
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..core.content_engine import IncomingMessage
@@ -119,7 +119,7 @@ def _post_text(post: dict[str, Any]) -> str:
 def _post_date(post: dict[str, Any]) -> datetime:
     stamp = post.get("date")
     try:
-        return datetime.fromtimestamp(int(stamp), tz=timezone.utc).replace(tzinfo=None)
+        return datetime.fromtimestamp(int(stamp), tz=UTC).replace(tzinfo=None)
     except (TypeError, ValueError, OSError):
         return utcnow()
 

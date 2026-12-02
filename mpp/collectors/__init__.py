@@ -8,8 +8,8 @@ from .join_governor import (
 )
 from .links import LinkCollector, LinkInfo, extract_links, normalize_link
 from .source_collector import (
-    TelegramBotCollector,
     PipelineResult,
+    TelegramBotCollector,
     group_raw_messages,
     ingest_and_enqueue,
 )
@@ -20,9 +20,9 @@ __all__ = [
     "JoinGovernor",
     "LinkCollector",
     "LinkInfo",
-    "TelegramBotCollector",
     "PipelineResult",
     "PromotionResult",
+    "TelegramBotCollector",
     "extract_links",
     "group_raw_messages",
     "ingest_and_enqueue",

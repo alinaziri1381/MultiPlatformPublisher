@@ -18,13 +18,15 @@ missing. Delivery code turns ``None`` into an explicit, reviewable error.
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
-import os
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+
+log = logging.getLogger(__name__)
 
 try:  # pragma: no cover - optional dependency
     from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
@@ -95,11 +97,12 @@ def _font(size: int, bold: bool = False):
         if Path(candidate).exists():
             try:
                 return ImageFont.truetype(candidate, size)
-            except Exception:  # noqa: BLE001 - try the next font
+            except Exception:  # try the next font
+                log.debug("font candidate failed: %s", candidate, exc_info=True)
                 continue
     try:
         return ImageFont.load_default(size=size)
-    except Exception:  # noqa: BLE001 - very old Pillow
+    except (AttributeError, TypeError, ValueError):  # very old Pillow
         return ImageFont.load_default()
 
 
@@ -259,7 +262,7 @@ def _lerp(a: int, b: int, t: float) -> int:
 
 
 def _gradient(size: tuple[int, int], top: tuple[int, int, int],
-              bottom: tuple[int, int, int]) -> "Image.Image":
+              bottom: tuple[int, int, int]) -> Image.Image:
     width, height = size
     strip = Image.new("RGB", (1, height))
     pixels = strip.load()
@@ -273,7 +276,7 @@ def _gradient(size: tuple[int, int], top: tuple[int, int, int],
     return strip.resize((width, height), Image.Resampling.BILINEAR)
 
 
-def _decorate(canvas: "Image.Image", seed: str) -> "Image.Image":
+def _decorate(canvas: Image.Image, seed: str) -> Image.Image:
     """Subtle glass circles + grid; deterministic per content hash."""
     overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
@@ -548,16 +551,16 @@ def transform_for_story(
 
 
 __all__ = [
-    "StoryAsset",
-    "STORY_WIDTH",
+    "PIL_AVAILABLE",
     "STORY_HEIGHT",
     "STORY_MIME",
+    "STORY_WIDTH",
     "VERTICAL_TARGETS",
-    "PIL_AVAILABLE",
+    "StoryAsset",
     "ffmpeg_path",
-    "shape_rtl",
     "fit_image_story",
     "fit_video_story",
+    "shape_rtl",
     "text_story_card",
     "transform_for_story",
 ]

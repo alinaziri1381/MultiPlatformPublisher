@@ -13,7 +13,7 @@ from datetime import datetime
 
 import pytest
 
-from mpp.ai.assistant import AiAssistantSettings, AiSettingsError, AssistantReply
+from mpp.ai.assistant import AiSettingsError, AssistantReply
 from mpp.ai.quota import (
     DEFAULT_CHAT_DAILY_REQUESTS,
     DEFAULT_USER_DAILY_REQUESTS,

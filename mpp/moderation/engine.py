@@ -17,9 +17,10 @@ from __future__ import annotations
 import hashlib
 import mimetypes
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from ..database.clock import utcnow
 from ..database.models import Customer, ModerationEvent, ModerationRule

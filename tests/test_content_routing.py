@@ -12,8 +12,8 @@ def test_ingest_is_idempotent(app, source_id):
 
 
 def test_shared_media_asset(app, source_id):
-    from mpp.database import MediaAsset, Message
     from mpp.core import IncomingMedia
+    from mpp.database import MediaAsset, Message
 
     media = [IncomingMedia(b"image-bytes", "a.png", "image/png")]
     ingest(app, source_id, media=media, suffix="m1")

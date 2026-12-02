@@ -273,6 +273,24 @@ def test_help_us_button_shows_promo_code_to_any_user(app):
         )
     )
     text, markup = sent[-1]
+    assert "خوش آمدید" in text and "نام و نام خانوادگی" in text
+
+    # Complete the identity gate, then /start reaches the normal funnel and
+    # still carries the public help button.
+    from mpp.database.models import Customer
+
+    with app.db.session() as session:
+        customer = session.query(Customer).filter(Customer.telegram_user_id == "2").one()
+        customer_id = customer.id
+    app.customers.update_profile(
+        customer_id, full_name="علی رضایی", phone_number="+989120000002"
+    )
+    asyncio.run(
+        bot.handle_update(
+            {"message": {"chat": {"id": 2}, "from": {"id": 2}, "text": "/start"}}
+        )
+    )
+    text, markup = sent[-1]
     assert "اتصال و مدیریت ۲ ربات" in text
     buttons = [b for row in (markup or {})["inline_keyboard"] for b in row]
     assert any(b["callback_data"] == "h:help" for b in buttons)

@@ -35,7 +35,7 @@ class BaseAdapter(ABC):
         """Return 'permitted' | 'denied' | 'unknown'. Unknown is never enough."""
         return "unknown"
 
-    async def forward(self, request: "SendRequest") -> PublishResult:
+    async def forward(self, request: SendRequest) -> PublishResult:
         """Re-post the original message with source attribution.
 
         Adapters that cannot do this advertise supports_forward=False; the
@@ -49,5 +49,5 @@ class BaseAdapter(ABC):
         )
 
     @abstractmethod
-    async def send(self, request: "SendRequest") -> PublishResult:
+    async def send(self, request: SendRequest) -> PublishResult:
         raise NotImplementedError

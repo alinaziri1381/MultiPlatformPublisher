@@ -47,7 +47,7 @@ class SendPolicy:
     max_penalty_seconds: float = MAX_PENALTY_SECONDS
     enabled: bool = True
 
-    def normalized(self) -> "SendPolicy":
+    def normalized(self) -> SendPolicy:
         per_minute = max(1, min(HARD_MAX_PER_MINUTE, int(self.max_per_minute or 1)))
         return replace(
             self,
@@ -101,7 +101,7 @@ class RateLimiter:
         except (TypeError, ValueError, json.JSONDecodeError):
             log.warning("send rate state is unreadable; starting from a clean state")
             self._loaded = True
-        except Exception:  # noqa: BLE001 - pacing must never crash a send loop
+        except Exception:
             # A transient DB failure must not be mistaken for "never sent":
             # that would allow an immediate burst after a restart. Assume a
             # send just happened and retry the read on the next call.
@@ -128,7 +128,7 @@ class RateLimiter:
                     row.value_json = payload
                     row.updated_at = utcnow()
                 session.commit()
-        except Exception:  # noqa: BLE001 - never block a send on bookkeeping
+        except Exception:
             log.debug("could not persist send rate state", exc_info=True)
 
     # ----------------------------------------------------------------- pacing

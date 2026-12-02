@@ -848,7 +848,7 @@ class OnboardingService:
             result = chat.get("result") or {}
             external_id = str(result.get("id") or chat_ref)
             title = _clean(result.get("title"), 512)
-        except Exception:  # noqa: BLE001 - the membership proof already succeeded
+        except Exception:
             log.debug("getChat failed for %s; storing the raw reference", chat_ref, exc_info=True)
         with self.db.session() as session:
             customer = session.get(Customer, int(customer_id))

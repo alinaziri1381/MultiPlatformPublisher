@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from mpp.security import SingleInstance
+from mpp.security import SingleInstance, SingleInstanceError
 
 
 def test_second_instance_is_rejected(tmp_path):
@@ -21,7 +21,9 @@ def test_second_instance_is_rejected(tmp_path):
 
 def test_context_manager_raises(tmp_path):
     lock = tmp_path / "mpp.lock"
-    with SingleInstance("test", lock_path=lock):
-        with pytest.raises(Exception):
-            with SingleInstance("test", lock_path=lock):
-                pass
+    with (
+        SingleInstance("test", lock_path=lock),
+        pytest.raises(SingleInstanceError),
+        SingleInstance("test", lock_path=lock),
+    ):
+        pass

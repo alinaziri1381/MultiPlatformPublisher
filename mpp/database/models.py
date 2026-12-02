@@ -621,8 +621,8 @@ class ContactSource(Base):
 class Customer(Base):
     """A paying customer of the forwarding service (owner-managed record).
 
-    Identity is an owner-chosen code; this table deliberately stores no phone
-    number, no Telegram user id and no bot credential.
+    Identity is an owner-chosen code plus the display name and contact the
+    person shares during onboarding. Credentials are never stored here.
     """
 
     __tablename__ = "customers"
@@ -664,6 +664,9 @@ class Customer(Base):
     # Telegram identity (only what the owner/panel supplies; never a session).
     telegram_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     telegram_username: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # The number the customer explicitly shared with the registration bot.
+    # It is owner-visible contact data and is never used as the login session.
+    phone_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Lifetime counters shown on the member screen.
     total_sent_count: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     consumed_credits: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)

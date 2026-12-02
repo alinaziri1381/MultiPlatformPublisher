@@ -30,7 +30,6 @@ from mpp.platforms.credentials import ApiCredentialService, CredentialError
 from mpp.tunnel.profiles import TunnelProfileError, TunnelProfileService
 from tests.conftest import ingest
 
-
 # ------------------------------------------------------------------- helpers
 
 

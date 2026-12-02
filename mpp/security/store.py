@@ -4,7 +4,6 @@ import json
 import logging
 from typing import Any
 
-
 from ..database.models import Bot, PlatformConnection
 from .crypto import CryptoBox
 
@@ -19,7 +18,7 @@ class CredentialStore:
         self.crypto = crypto
 
     def _aad(self, account_id: int) -> bytes:
-        return f"bot:{account_id}".encode("utf-8")
+        return f"bot:{account_id}".encode()
 
     def set_bot_token(self, account_id: int, username: str, token: str) -> None:
         if not token:
@@ -114,7 +113,7 @@ class CredentialStore:
         for account_id, ciphertext in bot_refs:
             try:
                 secrets.append(self.crypto.decrypt_text(ciphertext, aad=self._aad(account_id)))
-            except Exception:  # noqa: BLE001 - a broken row must not block startup
+            except Exception:
                 log.debug("bot token %s is not decryptable", account_id, exc_info=True)
                 continue
         for account_id, platform, ciphertext in conn_refs:
@@ -124,7 +123,7 @@ class CredentialStore:
                         ciphertext, aad=self._conn_aad(account_id, platform)
                     )
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 log.debug(
                     "credential %s/%s is not decryptable", account_id, platform,
                     exc_info=True,
@@ -153,7 +152,7 @@ class CredentialStore:
 
     @staticmethod
     def _conn_aad(account_id: int, platform: str) -> bytes:
-        return f"conn:{platform}:{account_id}".encode("utf-8")
+        return f"conn:{platform}:{account_id}".encode()
 
     def set_platform_credential(
         self,

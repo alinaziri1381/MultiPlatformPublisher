@@ -22,15 +22,19 @@ the spend visible in ``mpp metrics`` and the panel.
 from __future__ import annotations
 
 import json
+import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Callable
+from typing import Any
 
 from sqlalchemy import select
 
 from ..database.clock import utcnow
 from ..database.models import Setting
+
+log = logging.getLogger(__name__)
 
 USAGE_KEY = "ai_assistant.usage"
 
@@ -328,8 +332,8 @@ class AiUsageQuota:
             return
         try:
             self.metrics.incr(name, float(value))
-        except Exception:  # noqa: BLE001 - a counter must never block an answer
-            pass
+        except Exception:  # a counter must never block an answer
+            log.debug("AI quota metric failed", exc_info=True)
 
     def audit_blocked(
         self, user_id: Any, chat_id: Any, verdict: QuotaVerdict, actor: str = ""
@@ -350,19 +354,19 @@ class AiUsageQuota:
                     "date": self._day(),
                 },
             )
-        except Exception:  # noqa: BLE001 - audit must never block the fallback
-            pass
+        except Exception:  # audit must never block the fallback
+            log.debug("AI quota audit failed", exc_info=True)
 
 
 __all__ = [
-    "AiUsageQuota",
     "DEFAULT_CHAT_DAILY_REQUESTS",
     "DEFAULT_USER_DAILY_REQUESTS",
     "DEFAULT_USER_DAILY_TOKENS",
     "LIMIT_FIELDS",
     "MAX_REQUESTS_LIMIT",
     "MAX_TOKENS_LIMIT",
+    "USAGE_KEY",
+    "AiUsageQuota",
     "QuotaLimits",
     "QuotaVerdict",
-    "USAGE_KEY",
 ]

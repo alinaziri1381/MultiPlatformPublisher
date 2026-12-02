@@ -49,7 +49,7 @@ class _JSONBotAdapter(BaseAdapter):
         # Fail closed: the manager must review before the first live send.
         return "unknown"
 
-    async def send(self, request: "SendRequest") -> PublishResult:
+    async def send(self, request: SendRequest) -> PublishResult:
         if request.operation_type == "story":
             return PublishResult(
                 status="needs_manager_review",

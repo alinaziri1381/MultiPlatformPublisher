@@ -4,7 +4,7 @@ import hashlib
 import logging
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
@@ -44,7 +44,7 @@ class BackupManager:
         if not db_path.exists():
             raise BackupError(f"database file not found: {db_path}")
 
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         plain = self.backup_dir / f".plain-{timestamp}-{uuid.uuid4().hex[:6]}.db"
 
         source = sqlite3.connect(db_path)
@@ -125,7 +125,7 @@ class BackupManager:
         # Keep one backup per ISO week for up to keep_weekly weeks.
         weeks: dict[str, Path] = {}
         for path in files[self.keep_daily:]:
-            week = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isocalendar()[:2]
+            week = datetime.fromtimestamp(path.stat().st_mtime, UTC).isocalendar()[:2]
             if week not in weeks:
                 weeks[week] = path
         keep.update(list(weeks.values())[: self.keep_weekly])

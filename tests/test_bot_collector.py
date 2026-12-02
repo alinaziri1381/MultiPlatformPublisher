@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from typing import ClassVar
 
 from mpp.collectors import TelegramBotCollector
 from mpp.config import TelegramConfig
@@ -246,7 +247,7 @@ def test_bot_poller_anchors_first_run_and_persists_offset(app):
 
     class FakeAdapter:
         enabled = True
-        calls = []
+        calls: ClassVar[list] = []
 
         async def get_updates(self, **kwargs):
             self.calls.append(kwargs)
