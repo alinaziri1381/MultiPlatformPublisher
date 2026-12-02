@@ -18,8 +18,32 @@ from pathlib import Path
 log = logging.getLogger("mpp.studio.entry")
 
 
+def _service_root() -> Path | None:
+    """The installed main app's data root, when it is the real one."""
+    local = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or ""
+    if not local:
+        return None
+    candidate = Path(local) / "MultiPlatformPublisher"
+    if (candidate / "config" / "settings.toml").exists():
+        return candidate
+    return None
+
+
 def app_root() -> Path:
+    """Where config/, data/ and logs/ live for this process.
+
+    Studio is installed separately from the service, so its own folder holds an
+    empty database. Read the installed service instead: the console must show
+    the owner's real bots, customers and queue, and ``MPP_ROOT`` still wins for
+    a portable copy or a test.
+    """
+    override = os.environ.get("MPP_ROOT")
+    if override:
+        return Path(override).expanduser().resolve()
     if getattr(sys, "frozen", False):
+        service = _service_root()
+        if service is not None:
+            return service
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parents[1]
 
@@ -84,7 +108,7 @@ def main() -> int:
         except (AttributeError, OSError):
             log.debug("stream reconfigure failed", exc_info=True)
     root = app_root()
-    os.environ.setdefault("MPP_ROOT", str(root))
+    os.environ["MPP_ROOT"] = str(root)
     _ensure_tools(root)
     try:
         from mpp.app import App

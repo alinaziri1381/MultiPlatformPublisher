@@ -106,3 +106,14 @@ def make_delivery(app, source_id: int, text: str = "سلام", media=None,
     claimed = app.queue.claim_next(account_id)
     assert claimed is not None
     return claimed
+
+
+def pytest_collection_modifyitems(session, config, items):
+    """Run the Qt (Studio) tests before the Tk desktop tests.
+
+    Tk and Qt both load a GUI toolkit into the same process; when Tk is loaded
+    first, Windows tears the two DLLs down in an order that segfaults during
+    interpreter exit, after every test has already passed. Loading Qt first
+    keeps the whole suite in one process with a clean exit status.
+    """
+    items.sort(key=lambda item: 0 if "test_studio" in str(item.fspath) else 1)
