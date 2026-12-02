@@ -1,0 +1,73 @@
+# Python / tooling
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Build outputs and packaged binaries
+build/
+dist/
+*.exe
+*.msi
+*.zip
+
+# Secrets, keys and local state
+.env
+.env.*
+*.env
+master.key
+*.key
+*.pem
+*.pfx
+*.p12
+data/
+backups/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.enc
+*.session
+*.session-journal
+*.session-wal
+*.session-shm
+config/settings.toml
+config/proxy/
+config/*.local.toml
+
+# Logs and exports that may contain customer data
+logs/
+*.log
+*.log.*
+archive/
+_pre_fix_snapshot_*/
+screenshots/
+groups.html
+all-groups.txt
+access-*.txt
+destination-links.txt
+export-list.txt
+
+# Local core binaries and imported tunnel material
+tools/
+last_test.json
+tunnel.state.json
+tunnel.meta.json
+tunnel.source
+
+# Agent / editor / OS state
+.freebuff/
+.cloud-attachments/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

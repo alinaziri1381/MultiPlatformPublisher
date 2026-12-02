@@ -1,0 +1,400 @@
+from __future__ import annotations
+
+import os
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+PACKAGE_ROOT = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):
+    # A PyInstaller build keeps the package under _internal/; data, config and
+    # the database belong next to the installed .exe, not inside the bundle.
+    PROJECT_ROOT = Path(sys.executable).resolve().parent
+else:
+    PROJECT_ROOT = PACKAGE_ROOT.parent
+
+
+def _as_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _as_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_list(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
+
+
+@dataclass(frozen=True)
+class DatabaseConfig:
+    url: str
+    echo: bool = False
+
+
+@dataclass(frozen=True)
+class SchedulerConfig:
+    # False = 24/7 publishing (the target architecture). The window remains
+    # available for operators who explicitly want quiet hours.
+    window_enabled: bool = False
+    window_start: str = "10:00"
+    window_end: str = "22:00"
+    batch_size: int = 5
+    batch_gap_seconds: float = 15.0
+    inter_batch_gap_seconds: float = 60.0
+    poll_interval_seconds: float = 2.0
+    drain_grace_seconds: int = 60
+    # Delivery is strictly serial; kept for capacity analysis only.
+    max_concurrent_accounts: int = 1
+    # Destination permission (getChatMember) results are cached this long.
+    permission_cache_seconds: int = 3600
+    # A `publishing` claim older than this is treated as abandoned.
+    claim_lease_seconds: int = 600
+    # How many destinations ONE post may be sent to. 0 = every enabled
+    # destination. A positive value rotates through the destinations so the
+    # same groups are not always chosen first (Telegram rate limits / spam
+    # protection make a wide fan-out risky).
+    max_destinations_per_job: int = 0
+    # VPN route probe cadence (kill switch freshness).
+    kill_switch_interval_seconds: int = 15
+    # Conservative send ceiling. Clamped to 1..20 by the rate limiter; the
+    # default of 5 sends/minute yields a 12s interval floor even if the batch
+    # gaps below are misconfigured to zero.
+    max_sends_per_minute: int = 5
+    # Slow down further after FloodWait/timeouts and recover gradually.
+    adaptive_slowdown: bool = True
+    # After an outage/idle this long, wait this long before the first send.
+    send_idle_reset_seconds: float = 300.0
+    send_resume_grace_seconds: float = 30.0
+
+
+@dataclass(frozen=True)
+class SecurityConfig:
+    master_key_path: Path
+    allow_plaintext_fallback: bool = False
+
+
+@dataclass(frozen=True)
+class MockConfig:
+    enabled: bool = True
+    latency_ms: int = 20
+    flood_wait_after: int = 0
+    failure_rate: float = 0.0
+
+
+@dataclass(frozen=True)
+class TelegramConfig:
+    bot_enabled: bool = False
+    bot_token: str = ""
+    admin_ids: list[int] = field(default_factory=list)
+    # Fixed identity for the admin panel; the first bot in the DB is never used.
+    admin_bot_account_id: int = 0
+    api_base: str = "https://api.telegram.org"
+    # Optional proxy for the Bot API transport: socks5://host:port or
+    # http://host:port (a Telegram MTProto proxy does NOT work here).
+    # Empty = no proxy; MPP_TELEGRAM_PROXY / MPP_PROXY_URL override it.
+    proxy_url: str = ""
+    # Kill switch: refuse to publish unless Telegram traffic is routed through
+    # a VPN adapter. Disable it when the bot connects directly.
+    require_vpn_isolation: bool = True
+    # Optional personal account (Telethon), used ONLY by `mpp auth`,
+    # `mpp join-links`, `mpp add-bot-to-groups` and the kind="user" sender:
+    # the Bot API cannot join a chat and a bot cannot add itself to a group.
+    api_id: int = 0
+    api_hash: str = ""
+    user_phone: str = ""
+    user_session_path: str = "data/user.session"
+    bot_username: str = "alinaziribot"
+    # Glass panel URL shown as a button inside the bot menu.
+    panel_url: str = "http://127.0.0.1:8765/"
+    # Never forward to a destination whose title contains one of these words.
+    # "قیمت"/"بورس" are excluded on purpose: real car groups contain them.
+    blocked_destination_keywords: list[str] = field(
+        default_factory=lambda: [
+            "طلا", "دلار", "ارز", "سکه", "تتر", "حباب", "کریپتو", "رمزارز",
+            "فارکس", "alpari", "آلپاری", "وام", "سرمایه", "ماساژ", "دعا",
+            "صیغه", "بسته بندی", "کار در منزل",
+        ]
+    )
+    # Long-poll timeout and album debounce for the Bot API collector.
+    update_poll_timeout: int = 25
+    album_debounce_seconds: float = 2.0
+    # "forward" = real forward with source attribution (required default).
+    # "copy" = explicit opt-in re-post without attribution.
+    forward_mode: str = "forward"
+    # When a real forward is not possible: "review" stops for a manager,
+    # "copy" re-posts without attribution (explicit owner opt-in).
+    forward_fallback: str = "review"
+
+
+@dataclass(frozen=True)
+class ProxyConfig:
+    """Local tunnel listener (Xray/sing-box or a Telegram MTProto proxy).
+
+    MPP never manages a remote server or a subscription: it connects to a
+    loopback listener that the owner's own tunnel client exposes. Secrets live
+    only in owner-only files under config/proxy/, never here.
+    """
+
+    enabled: bool = False
+    # Fail closed: if the listener is not reachable, no direct connection is
+    # made and Telegram traffic (sends and getUpdates) is blocked.
+    required: bool = False
+    # "socks5" | "http" | "mtproto" (MTProto only works for the user session).
+    kind: str = "socks5"
+    host: str = "127.0.0.1"
+    socks_port: int = 10808
+    http_port: int = 10809
+    # Start the local core before the engine talks to Telegram.
+    autostart: bool = False
+    # Explicit binary path; empty = tools/xray/xray.exe or tools/sing-box/sing-box.exe.
+    core_path: str = ""
+    # Owner-only directory for the imported tunnel secret and generated configs.
+    store_dir: str = "config/proxy"
+
+
+def telegram_proxy_url(proxy: ProxyConfig) -> str:
+    """Local listener URL for the Bot API (HTTP/SOCKS5), or "" if unusable.
+
+    A Telegram MTProto proxy (tg://proxy) cannot carry the Bot API: it only
+    works for the user session, so the Bot API url stays empty and the caller
+    fails closed when required.
+    """
+    if not proxy.enabled or not proxy.host:
+        return ""
+    if proxy.kind == "socks5":
+        return f"socks5://{proxy.host}:{int(proxy.socks_port)}"
+    if proxy.kind == "http":
+        return f"http://{proxy.host}:{int(proxy.http_port)}"
+    return ""
+
+
+@dataclass(frozen=True)
+class InstagramConfig:
+    enabled: bool = False
+    allow_external_staging_url: bool = False
+
+
+@dataclass(frozen=True)
+class BackupConfig:
+    dir: Path
+    enabled: bool = True
+    keep_daily: int = 7
+    keep_weekly: int = 4
+
+
+@dataclass(frozen=True)
+class LoggingConfig:
+    dir: Path
+    level: str = "INFO"
+    max_bytes: int = 5_000_000
+    backup_count: int = 10
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    root: Path
+    data_dir: Path
+    db: DatabaseConfig
+    scheduler: SchedulerConfig
+    security: SecurityConfig
+    mock: MockConfig
+    telegram: TelegramConfig
+    instagram: InstagramConfig
+    backup: BackupConfig
+    logging: LoggingConfig
+    bale_enabled: bool = False
+    rubika_enabled: bool = False
+    allow_external_staging: bool = False
+    # The product runs against real Telegram by default; mock mode is an
+    # explicit opt-in for offline development and tests only.
+    mock_mode: bool = False
+    # Local tunnel listener; disabled unless [proxy] enabled = true.
+    proxy: ProxyConfig = field(default_factory=ProxyConfig)
+
+
+def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
+    value = data.get(name)
+    return value if isinstance(value, dict) else {}
+
+
+def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig:
+    root = (root or Path(os.environ.get("MPP_ROOT", PROJECT_ROOT))).resolve()
+    cfg_path = path or root / "config" / "settings.toml"
+
+    data: dict[str, Any] = {}
+    if cfg_path.exists():
+        data = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+
+    app = _section(data, "app")
+    sched = _section(data, "scheduler")
+    db = _section(data, "database")
+    sec = _section(data, "security")
+    tg = _section(data, "telegram")
+    px = _section(data, "proxy")
+    ig = _section(data, "instagram")
+    bale = _section(data, "bale")
+    rubika = _section(data, "rubika")
+    backup = _section(data, "backup")
+    log = _section(data, "logging")
+
+    proxy = ProxyConfig(
+        enabled=_as_bool(px.get("enabled"), False),
+        required=_as_bool(px.get("required"), False),
+        kind=(str(px.get("type", "socks5")).strip().lower() or "socks5"),
+        host=str(px.get("host", "127.0.0.1") or "127.0.0.1"),
+        socks_port=_as_int(px.get("socks_port"), 10808),
+        http_port=_as_int(px.get("http_port"), 10809),
+        autostart=_as_bool(px.get("autostart"), False),
+        core_path=str(px.get("core_path", "") or ""),
+        store_dir=str(px.get("store_dir", "config/proxy") or "config/proxy"),
+    )
+    configured_proxy = (
+        os.environ.get("MPP_TELEGRAM_PROXY")
+        or os.environ.get("MPP_PROXY_URL")
+        or str(tg.get("proxy_url", "") or "")
+    )
+    if not configured_proxy:
+        # One tunnel setting drives every Bot API call; an explicit
+        # [telegram] proxy_url still wins so an existing config is unchanged.
+        configured_proxy = telegram_proxy_url(proxy)
+
+    data_dir = root / "data"
+    db_url = os.environ.get("MPP_DB_URL") or db.get("url") or f"sqlite:///{data_dir.as_posix()}/mpp.db"
+    if db_url.startswith("sqlite:///"):
+        raw_path = db_url[len("sqlite:///"):]
+        if raw_path not in {"", ":memory:"} and not os.path.isabs(raw_path):
+            db_url = f"sqlite:///{(root / raw_path).as_posix()}"
+
+    bot_token = os.environ.get("MPP_BOT_TOKEN", tg.get("bot_token", ""))
+
+    return AppConfig(
+        root=root,
+        data_dir=data_dir,
+        db=DatabaseConfig(url=db_url, echo=_as_bool(db.get("echo"), False)),
+        scheduler=SchedulerConfig(
+            window_enabled=_as_bool(sched.get("window_enabled"), False),
+            window_start=str(sched.get("window_start", "10:00")),
+            window_end=str(sched.get("window_end", "22:00")),
+            batch_size=_as_int(sched.get("batch_size"), 5),
+            batch_gap_seconds=_as_float(sched.get("batch_gap_seconds"), 15.0),
+            inter_batch_gap_seconds=_as_float(sched.get("inter_batch_gap_seconds"), 60.0),
+            poll_interval_seconds=_as_float(sched.get("poll_interval_seconds"), 2.0),
+            drain_grace_seconds=_as_int(sched.get("drain_grace_seconds"), 60),
+            max_concurrent_accounts=_as_int(sched.get("max_concurrent_accounts"), 1),
+            permission_cache_seconds=_as_int(sched.get("permission_cache_seconds"), 3600),
+            claim_lease_seconds=_as_int(sched.get("claim_lease_seconds"), 600),
+            max_destinations_per_job=max(0, _as_int(sched.get("max_destinations_per_job"), 0)),
+            kill_switch_interval_seconds=_as_int(sched.get("kill_switch_interval_seconds"), 15),
+            max_sends_per_minute=max(1, min(20, _as_int(sched.get("max_sends_per_minute"), 5))),
+            adaptive_slowdown=_as_bool(sched.get("adaptive_slowdown"), True),
+            send_idle_reset_seconds=max(
+                60.0, _as_float(sched.get("send_idle_reset_seconds"), 300.0)
+            ),
+            send_resume_grace_seconds=max(
+                0.0, _as_float(sched.get("send_resume_grace_seconds"), 30.0)
+            ),
+        ),
+        security=SecurityConfig(
+            master_key_path=root / "data" / "keys" / "master.key",
+            allow_plaintext_fallback=_as_bool(sec.get("allow_plaintext_fallback"), False),
+        ),
+        mock=MockConfig(
+            enabled=_as_bool(app.get("mock_mode"), False),
+            latency_ms=_as_int(sched.get("mock_latency_ms"), 20),
+            flood_wait_after=_as_int(sched.get("mock_flood_wait_after"), 0),
+            failure_rate=_as_float(sched.get("mock_failure_rate"), 0.0),
+        ),
+        proxy=proxy,
+        telegram=TelegramConfig(
+            bot_enabled=_as_bool(tg.get("bot_enabled"), False),
+            bot_token=bot_token,
+            admin_ids=[int(x) for x in _as_list(tg.get("admin_ids"))],
+            admin_bot_account_id=_as_int(tg.get("admin_bot_account_id"), 0),
+            api_base=str(tg.get("api_base", "https://api.telegram.org")),
+            proxy_url=configured_proxy,
+            require_vpn_isolation=_as_bool(tg.get("require_vpn_isolation"), True),
+            api_id=_as_int(os.environ.get("MPP_TELEGRAM_API_ID") or tg.get("api_id"), 0),
+            api_hash=os.environ.get("MPP_TELEGRAM_API_HASH")
+            or str(tg.get("api_hash", "") or ""),
+            user_phone=str(tg.get("user_phone", "") or ""),
+            user_session_path=str(
+                tg.get("user_session_path", "data/user.session") or "data/user.session"
+            ),
+            bot_username=str(tg.get("bot_username", "alinaziribot") or ""),
+            panel_url=str(tg.get("panel_url", "http://127.0.0.1:8765/") or ""),
+            blocked_destination_keywords=[
+                str(word).strip()
+                for word in _as_list(
+                    tg.get(
+                        "blocked_destination_keywords",
+                        [
+                            "طلا", "دلار", "ارز", "سکه", "تتر", "حباب", "کریپتو",
+                            "رمزارز", "فارکس", "alpari", "آلپاری", "وام", "سرمایه",
+                            "ماساژ", "دعا", "صیغه", "بسته بندی", "کار در منزل",
+                        ],
+                    )
+                )
+                if str(word).strip()
+            ],
+            update_poll_timeout=_as_int(tg.get("update_poll_timeout"), 25),
+            album_debounce_seconds=_as_float(tg.get("album_debounce_seconds"), 2.0),
+            forward_mode=str(tg.get("forward_mode", "forward")).strip().lower(),
+            forward_fallback=(
+                str(tg.get("forward_fallback", "review")).strip().lower()
+                if str(tg.get("forward_fallback", "review")).strip().lower() in {"review", "copy"}
+                else "review"
+            ),
+        ),
+        instagram=InstagramConfig(
+            enabled=_as_bool(ig.get("enabled"), False),
+            allow_external_staging_url=_as_bool(
+                ig.get("allow_external_staging_url"), app.get("allow_external_staging", False)
+            ),
+        ),
+        backup=BackupConfig(
+            enabled=_as_bool(backup.get("enabled"), True),
+            dir=root / str(backup.get("dir", "data/backups")),
+            keep_daily=_as_int(backup.get("keep_daily"), 7),
+            keep_weekly=_as_int(backup.get("keep_weekly"), 4),
+        ),
+        logging=LoggingConfig(
+            dir=root / str(log.get("dir", "logs")),
+            level=str(log.get("level", "INFO")),
+            max_bytes=_as_int(log.get("max_bytes"), 5_000_000),
+            backup_count=_as_int(log.get("backup_count"), 10),
+        ),
+        bale_enabled=_as_bool(bale.get("enabled"), False),
+        rubika_enabled=_as_bool(rubika.get("enabled"), False),
+        allow_external_staging=_as_bool(app.get("allow_external_staging"), False),
+        mock_mode=_as_bool(app.get("mock_mode"), False),
+    )
+
+
+def ensure_dirs(config: AppConfig) -> None:
+    config.data_dir.mkdir(parents=True, exist_ok=True)
+    (config.data_dir / "keys").mkdir(parents=True, exist_ok=True)
+    (config.data_dir / "media" / "storage").mkdir(parents=True, exist_ok=True)
+    (config.data_dir / "media" / "temp").mkdir(parents=True, exist_ok=True)
+    config.backup.dir.mkdir(parents=True, exist_ok=True)
+    config.logging.dir.mkdir(parents=True, exist_ok=True)

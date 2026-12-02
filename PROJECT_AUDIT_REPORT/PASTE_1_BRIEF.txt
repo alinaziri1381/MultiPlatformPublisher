@@ -1,0 +1,177 @@
+====================================================================
+PASTE 1 of 2 — PROJECT BRIEF (paste this first, as one message)
+====================================================================
+
+You are a senior Python engineer and Telegram Bot API specialist reviewing an
+existing application. The code lives in mpp/ and tests/; excerpts of the most
+relevant parts are in the second message. Do not rewrite the project; I need
+analysis and a minimal, safe plan.
+
+Answer in Persian, but keep identifiers and file paths in English.
+
+--------------------------------------------------------------------
+1. WHAT THE APPLICATION IS
+--------------------------------------------------------------------
+A local Windows desktop Telegram forwarder. One manager bot uses the Telegram
+Bot API (getUpdates long polling) to watch one source channel and forwards posts
+whose text or caption contains the phone emoji (U+1F4DE) to many destination
+groups/channels using forwardMessage / forwardMessages (attribution and albums
+preserved). Stack: Python 3.12, SQLAlchemy 2 + SQLite (WAL), stdlib urllib,
+Tkinter desktop UI, a localhost dashboard at 127.0.0.1:8765 with a token-guarded
+POST API, a Persian admin-bot menu, encrypted backups, an audit log, customer
+credits/quotas, and group-health monitoring.
+
+Scale: mpp/ ~16.6k lines, tests/ 40 files, 244 passing tests (mock only).
+No Git repository. Database: data/mpp.db (SQLite, WAL, 401 KB, quick_check ok).
+
+--------------------------------------------------------------------
+2. HARD CONSTRAINTS (non-negotiable)
+--------------------------------------------------------------------
+1) Telegram Bot API only. No Telethon, MTProto, personal account, phone login,
+   api_id/api_hash, or user session. (Some of this code still exists; removal
+   is expected.)
+2) Local Windows only. No VPS, cloud, remote server, SaaS.
+3) No workflows for adding phone numbers, user IDs or bots.
+4) Never send real Telegram messages or perform real Telegram operations.
+5) Keep mock mode; never arm live sending.
+6) Never reset, delete or recreate the database. Back up before schema changes.
+7) Never print, log or expose tokens/credentials.
+8) Preserve existing working behavior; every fix needs a test.
+
+--------------------------------------------------------------------
+3. VERIFIED CURRENT STATE (trust these over any old report)
+--------------------------------------------------------------------
+- Live DB schema version: 4. Code SCHEMA_VERSION: 7.
+  Pending migrations: 5, 6, 7.
+  Effects of the pending migrations on the live DB:
+    * deliveries.error_class and delivery_attempts.error_class columns
+    * indexes ix_deliveries_status_not_before, ix_jobs_message_status
+    * destinations.customer_id column + ix_destinations_customer_id
+    * tables customers and credit_transactions (these two are created by
+      SQLAlchemy create_all during Database.init(), not by a migration)
+    * customers.last_reminder_date column
+- Config: mock_mode=false, bot_enabled=true, require_vpn_isolation=false,
+  no proxy. DB settings: first_run_armed=true, global_stop=false.
+  => running the engine right now would attempt REAL sends.
+- Last successful Telegram poll: 2026-11-26; since then TLS
+  UNEXPECTED_EOF_WHILE_READING / timeouts.
+- Scheduled tasks MultiPlatformPublisher-Engine and -DailyBackup are NOT
+  registered in Windows Task Scheduler.
+- Data: 139 deliveries (120 needs_manager_review: 115 BOT_NOT_MEMBER,
+  4 PERMISSION_DENIED, 1 ADAPTER_UNAVAILABLE; 15 pending; 4 published),
+  117 destinations, 3 sources, 4 accounts.
+- Tests: pytest --tb=no -> 244 passed, ~33 s.
+
+--------------------------------------------------------------------
+4. PIPELINE (short)
+--------------------------------------------------------------------
+getUpdates -> BotUpdatePoller (offset persisted before advancing) ->
+telegram_updates durable inbox -> TelegramBotCollector (albums by
+media_group_id with ~2 s debounce, phone-emoji filter) -> ContentEngine.ingest
+(dedup by source+message id, SHA-256 media) -> RoutingEngine (enabled
+destinations) -> QueueManager.enqueue (one active job per message, one delivery
+per destination, idempotent) -> Scheduler.run_tick (strictly serial, one send at
+a time, waits on RateLimiter) -> DeliveryManager.process (kill switch ->
+adapter.preflight -> getChatMember permission cached 1 h -> forwardMessage /
+forwardMessages, else copy path with Formatter validation) -> result classified
+as published | pending(retry) | needs_manager_review | failed(terminal) |
+unknown_result(never auto-resent) -> deliveries/delivery_attempts + metrics +
+audit + post-publish credit debit hook.
+
+--------------------------------------------------------------------
+5. PROBLEMS, IN PRIORITY ORDER
+--------------------------------------------------------------------
+P0-1 (critical) DB schema mismatch v4 vs v7.
+  Symptom: code maps Delivery.error_class and Customer; the live DB lacks them.
+  Any reader before Database.init() fails with "no such column"/"no such table".
+  Wanted: encrypted backup, then apply migrations 5-7 through the existing
+  Database.init() path (additive only), verify version 7, columns, indexes,
+  quick_check, and expose schema version + quick_check in "mpp doctor".
+  Accept: idempotent migration, pre-migration backup created, 244 tests green.
+
+P0-2 (critical) Project is armed for real publishing.
+  mock_mode=false, bot_enabled=true, first_run_armed=true, VPN/proxy off.
+  Wanted: explicit mode banner (mode/armed/VPN/proxy); real sends require an
+  explicit confirmation or flag; mock and live paths separately testable.
+  Do not silently change the owner's config.
+  Accept: with mock_mode=false and not armed, zero sends (test).
+
+P0-3 (policy) Telethon/MTProto surface exists.
+  mpp/platforms/telegram_session.py, telegram_joiner.py, CLI auth/join-links/
+  export-invites, api_id/api_hash/user_phone config, Telethon optional
+  dependency, saas/ user session. Publishing path is Bot API only.
+  Wanted: remove or fully disable, including config fields, dependency and its
+  tests. Propose the file list first; deletion needs owner approval.
+
+P1-4 (high) 120 deliveries stuck in needs_manager_review.
+  115 BOT_NOT_MEMBER, 4 PERMISSION_DENIED, 1 ADAPTER_UNAVAILABLE. Nothing
+  re-checks membership automatically.
+  Wanted: rate-limited, audited maintenance job that re-runs getChatMember and
+  requeues only when now permitted. Never requeue FORWARD_SOURCE_DELETED or
+  invalid destinations.
+  Accept: fake adapter denied -> stays review; permitted -> pending; deleted
+  source -> never.
+
+P1-5 (high) Customer balance/quota/status not enforced before sending.
+  Credits are debited only after a successful send (app._on_delivery_published
+  -> CustomerService.charge_delivery). DeliveryManager.process has no customer
+  check; suspend() does not stop sending.
+  Wanted: pre-send gate when the destination is linked to a customer:
+  suspended, or quota_limit>0 with quota_used>=quota_limit, or balance<=0 ->
+  needs_manager_review with CUSTOMER_SUSPENDED / CUSTOMER_QUOTA_EXHAUSTED /
+  CUSTOMER_NO_BALANCE; no adapter call, no charge; exactly one debit after a
+  successful send once unblocked.
+  Accept: zero adapter calls when blocked; no double charge.
+
+P1-6 (medium) No data retention.
+  Only temp media is cleaned; metrics, audit_logs, telegram_updates, messages,
+  media_assets, delivery_attempts grow forever.
+  Wanted: audited prune with --dry-run, conservative defaults, keep audit rows
+  and active/recent data, delete only unreferenced media.
+
+P1-7 (medium) Secret handling weaknesses.
+  Dashboard token printed to stdout and embedded in served HTML; token compared
+  with !=; security.allow_plaintext_fallback=true; late-registered secrets may
+  not be redacted.
+  Wanted: no token printing by default (explicit flag/env), constant-time
+  compare, document/disable plaintext fallback on Windows, register late
+  secrets for redaction. Never print current secrets.
+
+P1-8 (medium) Desktop GUI lacks a single-instance guard; refresh runs on the
+  Tk thread (app.status() inside _tick). Wanted: GUI-scoped mutex and a worker
+  thread with after() updates.
+
+P2-9 (medium) Windows scheduled tasks not registered (Engine, DailyBackup).
+  Wanted: guidance only (run the script with -WhatIf first); do not change OS
+  state yourself.
+
+P2-10 (low) Stale artifacts: old v3 zip, unused groups.html, dead
+  mpp/admin/local.py and local_manager.py, duplicated Bale client, README count
+  drift, and the saas/ sub-project (FastAPI + PostgreSQL + Docker + Telethon)
+  which contradicts the constraints. Archive/document; delete nothing.
+
+P3 (optional) retention policy for audit, per-source fairness, standalone exe,
+live Bale/Rubika behind flags, config-check command, JSON logs.
+
+--------------------------------------------------------------------
+6. WHAT I WANT FROM YOU NOW (no code yet)
+--------------------------------------------------------------------
+1) Which findings do you agree/disagree with, and why?
+2) Which are most dangerous for a 24/7 live forwarder, and in what order?
+3) A minimal plan for P0-1 only (files, steps, verification SQL, rollback).
+4) For P1-5: exactly where in the pipeline the gate belongs, and how to keep
+   charging exactly once.
+5) Risks of breaking existing behavior in each fix.
+6) Anything important I missed, given the constraints above.
+
+Do not propose: Telethon/MTProto, a cloud server, a rewrite, an ORM change,
+a database reset, or sending real messages. If you need a specific file that
+is not in the excerpt message, ask for it by path instead of guessing.
+
+--------------------------------------------------------------------
+7. HOW CHANGES WILL BE VERIFIED (by me, later)
+--------------------------------------------------------------------
+  .venv\Scripts\python.exe -m pytest --tb=no               (expect 244 pass)
+  .venv\Scripts\python.exe -m pytest tests/test_engine_hardening.py -q
+  .venv\Scripts\python.exe -m mpp --help
+Tests must never touch data/mpp.db; DB inspection uses a copy including -wal.

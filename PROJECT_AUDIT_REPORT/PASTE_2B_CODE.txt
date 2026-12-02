@@ -1,0 +1,470 @@
+====================================================================
+PASTE 2B of 2 - CODE EXCERPTS (scheduler, send path, billing hook)
+====================================================================
+
+Verbatim repository excerpts with file path and line range; line endings
+normalized. Ask for any other file by path instead of guessing.
+
+--------------------------------------------------------------------
+FILE: mpp/core/scheduler.py  (lines 1-120)
+--------------------------------------------------------------------
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime
+from typing import Callable
+
+from .delivery_manager import DeliveryManager
+from .queue_manager import QueueManager
+
+log = logging.getLogger(__name__)
+
+
+def _parse_hhmm(value: str) -> int:
+    hours, minutes = value.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+class Scheduler:
+    """Strictly serial delivery inside the activity window.
+
+    Enforces:
+    - Local activity window (default 10:00–22:00)
+    - Exactly one send at a time system-wide (no parallel accounts)
+    - Graceful Drain at window close & shutdown (waits up to drain_grace_seconds
+      for in-flight sends to finish without aborting wire requests)
+    - Global batching: batch_gap_seconds between real sends, and
+      inter_batch_gap_seconds after every full batch of batch_size sends
+    """
+
+    def __init__(self, db, queue: QueueManager, delivery_manager: DeliveryManager,
+                 config, clock: Callable[[], datetime] | None = None,
+                 kill_switch: Callable[[], bool] | None = None,
+                 metrics=None, on_drain: Callable[[dict], None] | None = None,
+                 publish_gate: Callable[[], bool] | None = None,
+                 rate_limiter=None) -> None:
+        self.db = db
+        self.queue = queue
+        self.delivery_manager = delivery_manager
+        self.config = config
+        self.clock = clock or datetime.now
+        self.kill_switch = kill_switch
+        self.metrics = metrics
+        self.on_drain = on_drain
+        # Extra gate (e.g. "first real run not yet approved by the manager").
+        self.publish_gate = publish_gate
+        # Serial + paced: the limiter is the single authority on send spacing.
+        self.rate_limiter = rate_limiter
+        self._stop = asyncio.Event()
+        self._drained = asyncio.Event()
+        self._drained.set()
+        self._inflight = 0
+        self._batches_sent = 0
+
+    @property
+    def inflight_count(self) -> int:
+        return self._inflight
+
+    def in_window(self, now: datetime | None = None) -> bool:
+        if not getattr(self.config, "window_enabled", True):
+            return True
+        now = now or self.clock()
+        start = _parse_hhmm(self.config.window_start)
+        end = _parse_hhmm(self.config.window_end)
+        current = now.hour * 60 + now.minute
+        if start <= end:
+            return start <= current < end
+        return current >= start or current < end
+
+    def _kill_switch_ok(self) -> bool:
+        return self.kill_switch() if self.kill_switch else True
+
+    def _publishing_allowed(self) -> bool:
+        return self.publish_gate() if self.publish_gate else True
+
+    async def run_tick(self) -> int:
+        """Process at most ONE delivery per tick (strict global serial order)."""
+        if not self._kill_switch_ok():
+            return 0
+        if not self._publishing_allowed():
+            return 0
+        accounts = await asyncio.to_thread(self.queue.account_ids_with_work)
+        if not accounts:
+            return 0
+
+        # Never claim/send before the conservative pacing policy allows it.
+        await self._wait_for_rate_limit()
+        if self._stop.is_set():
+            return 0
+
+        for account_id in accounts:
+            claimed = await asyncio.to_thread(self.queue.claim_next, account_id)
+            if claimed is None:
+                continue
+            self._inflight += 1
+            self._drained.clear()
+            try:
+                await self.delivery_manager.process(claimed)
+            except Exception:  # noqa: BLE001 - one delivery must not stop the rest
+                log.exception(
+                    "delivery %s crashed; marking the result ambiguous",
+                    claimed.delivery_id,
+                )
+                try:
+                    self.queue.finish(
+                        claimed.delivery_id, "unknown_result",
+                        error_code="ADAPTER_EXCEPTION",
+                        error_text="engine exception while processing; result is ambiguous",
+                        error_class="ambiguous",
+                    )
+                except Exception:  # noqa: BLE001
+                    log.exception("could not park crashed delivery")
+            finally:
+                self._inflight = max(0, self._inflight - 1)
+                if self._inflight == 0:
+                    self._drained.set()
+            if self.metrics is not None:
+                self.metrics.incr("scheduler_processed", 1.0)
+            return 1
+        return 0
+
+--------------------------------------------------------------------
+FILE: mpp/core/delivery_manager.py  (lines 190-405)
+--------------------------------------------------------------------
+    def _permission_ttl(self) -> float:
+        if self.config is None:
+            return 3600.0
+        return float(getattr(self.config.scheduler, "permission_cache_seconds", 3600))
+
+    async def _permission_for(self, adapter, key: tuple, external_id: str) -> str:
+        """Cached getChatMember verdict (Telegram rate limits are a real cost)."""
+        now = time.monotonic()
+        cached = self._permission_cache.get(key)
+        if cached is not None and cached[0] > now:
+            return cached[1]
+        verdict = await adapter.check_permission(external_id)
+        self._permission_cache[key] = (now + self._permission_ttl(), verdict)
+        return verdict
+
+    async def _source_access_for(self, adapter, key: tuple, source_ref: str) -> str:
+        """Cached read-access verdict for the source; adapters without a check
+        (legacy/fake) keep their existing behaviour."""
+        checker = getattr(adapter, "check_source_access", None)
+        if checker is None:
+            return "permitted"
+        now = time.monotonic()
+        cached = self._source_access_cache.get(key)
+        if cached is not None and cached[0] > now:
+            return cached[1]
+        try:
+            verdict = await checker(source_ref)
+            if isinstance(verdict, tuple):
+                verdict = verdict[0]
+        except Exception:  # noqa: BLE001 - fail closed
+            log.exception("source access check failed for %s", source_ref)
+            verdict = "unknown"
+        if verdict not in {"permitted", "denied", "unknown"}:
+            verdict = "unknown"
+        self._source_access_cache[key] = (now + self._permission_ttl(), verdict)
+        return verdict
+
+    @staticmethod
+    def _permission_error(code: str) -> bool:
+        """Errors that mean the cached permission verdict may be stale."""
+        return any(
+            marker in code.upper()
+            for marker in (
+                "403", "PERMISSION", "FORBIDDEN", "ADMIN_REQUIRED",
+                "PRIVATE", "BANNED", "PEERIDINVALID", "CHANNELINVALID",
+            )
+        )
+
+    async def process(self, claimed: ClaimedDelivery) -> str:
+        with self.db.session() as session:
+            delivery = session.get(Delivery, claimed.delivery_id)
+            job = session.get(PublicationJob, delivery.job_id)
+            message = job.message
+            destination = delivery.destination
+
+            text = message.text or ""
+            operation_type = delivery.operation_type
+            platform = destination.platform
+            external_id = destination.external_id
+            attempts = delivery.attempts + 1
+            delivery.attempts = attempts
+            delivery.updated_at = utcnow()
+
+            media_items = [
+                (asset.storage_path, asset.mime_type, asset.size_bytes, asset.width, asset.height)
+                for asset in message.media_assets
+            ]
+            source_ref = message.source.external_id if message.source is not None else ""
+            try:
+                raw_meta = json.loads(message.raw_json or "{}")
+            except (ValueError, TypeError):
+                raw_meta = {}
+            forward_ids: list[int] = []
+            for value in raw_meta.get("ids") or []:
+                token = str(value).strip()
+                if token.isdigit():
+                    forward_ids.append(int(token))
+            if not forward_ids:
+                single = str(message.source_message_id or "").strip()
+                if single.isdigit():
+                    forward_ids.append(int(single))
+            source_message_ids = tuple(forward_ids)
+            source_message_id = str(message.source_message_id or "")
+            account_kind = destination.account.kind if destination.account else "bot"
+            account_id = destination.assigned_account_id
+            rule = self._rule_for(session, destination)
+            session.commit()
+
+        adapter = self._adapter_for(platform, account_kind, account_id)
+        if adapter is None or not adapter.enabled:
+            return self._finish(
+                claimed, "needs_manager_review", "ADAPTER_UNAVAILABLE",
+                f"no enabled adapter for platform '{platform}'",
+            )
+
+        if self.kill_switch is not None and not self.kill_switch():
+            # VPN is not isolated (or global stop): never touch the wire, and do
+            # not spend one of the delivery's attempts on a local stop.
+            self.queue.release_claim(
+                claimed.delivery_id, not_before=utcnow() + timedelta(seconds=5)
+            )
+            log.warning(
+                "kill switch active: delivery %s returned to the queue",
+                claimed.delivery_id,
+            )
+            return "pending"
+
+        caption = text if operation_type == "channel_post" else ""
+        forward_mode = "forward"
+        if self.config is not None:
+            forward_mode = str(getattr(self.config.telegram, "forward_mode", "forward")).lower()
+        # Real forward is a Telegram requirement; other platforms keep their
+        # own native send semantics (mock stays on `send` for the test suite).
+        forward_block = self.forward_block_reason(platform, forward_mode, adapter, source_ref)
+        use_forward = platform == "telegram" and forward_block is None
+        if use_forward and not source_message_ids:
+            return self._finish(
+                claimed, "needs_manager_review", "FORWARD_SOURCE_MISSING",
+                f"cannot forward from '{source_ref}': no numeric source message id "
+                f"(source_message_id={source_message_id!r})",
+            )
+        if platform == "telegram" and forward_block is not None and forward_mode == "forward":
+            log.warning(
+                "delivery %s: real forward unavailable (%s); using the copy path",
+                claimed.delivery_id, forward_block,
+            )
+        preflight = await adapter.preflight(
+            external_id, operation_type, has_caption=bool(caption)
+        )
+        if not preflight.ok:
+            return self._finish(
+                claimed, "needs_manager_review", preflight.code, preflight.reason
+            )
+
+        permission_key = (platform, account_kind, account_id, external_id)
+        permission = await self._permission_for(adapter, permission_key, external_id)
+        if permission != "permitted":
+            code = "PERMISSION_DENIED" if permission == "denied" else "PERMISSION_UNKNOWN"
+            return self._finish(
+                claimed, "needs_manager_review", code,
+                f"destination permission is '{permission}' (only 'permitted' is allowed)",
+            )
+
+        if use_forward:
+            fallback = "review"
+            if self.config is not None:
+                fallback = str(
+                    getattr(self.config.telegram, "forward_fallback", "review")
+                ).lower()
+            verdict = await self._source_access_for(
+                adapter, (account_id or 0, source_ref), source_ref
+            )
+            if verdict != "permitted":
+                if fallback == "copy":
+                    use_forward = False
+                    forward_block = f"source access is '{verdict}'"
+                    log.warning(
+                        "delivery %s: source '%s' is not readable by this account "
+                        "(%s); copying per forward_fallback=copy",
+                        claimed.delivery_id, source_ref, verdict,
+                    )
+                else:
+                    return self._finish(
+                        claimed, "needs_manager_review", "FORWARD_SOURCE_UNVERIFIED",
+                        f"source access is '{verdict}' for the sending account; "
+                        "real forward stopped (set telegram.forward_fallback=copy "
+                        "only if an unattributed copy is acceptable)",
+                    )
+
+        if use_forward:
+            # Real forward: the destination shows "Forwarded from <source>".
+            request = SendRequest(
+                text=text,
+                caption=caption,
+                media_path=None,
+                mime_type="application/octet-stream",
+                destination_platform=platform,
+                destination_external_id=external_id,
+                operation_type=operation_type,
+                account_kind=account_kind,
+                source_ref=source_ref,
+                source_message_ids=source_message_ids,
+            )
+            started_at = utcnow()
+            result = await self._call(lambda: adapter.forward(request), claimed, "forward")
+        else:
+            media_infos = [
+                MediaInfo(size_bytes=size, mime_type=mime, width=width, height=height)
+                for (_path, mime, size, width, height) in media_items
+            ]
+            check = Formatter(rule).check(caption, media_infos)
+            if not check.ok:
+                check = self._try_fix(check, media_items, rule, caption)
+            if not check.ok:
+                first = check.violations[0]
+                reason = first.message
+                if forward_block is not None:
+                    # Keep the real forward rejection visible in the panel so a
+                    # manager can see why this delivery was copied/reviewed.
+                    reason = f"{reason} [real forward unavailable: {forward_block}]"
+                return self._finish(
+                    claimed, "needs_manager_review", first.code, reason
+                )
+
+            media_path: Path | None = None
+            mime_type = "application/octet-stream"
+            media_paths: tuple[Path, ...] = ()
+            media_mime_types: tuple[str, ...] = ()
+            if media_items:
+                media_path = Path(media_items[0][0])
+                mime_type = media_items[0][1]
+                media_paths = tuple(Path(item[0]) for item in media_items)
+                media_mime_types = tuple(item[1] for item in media_items)
+
+            request = SendRequest(
+                text=text,
+
+--------------------------------------------------------------------
+FILE: mpp/app.py  (lines 1125-1150)
+--------------------------------------------------------------------
+    def _on_delivery_published(self, claimed) -> None:
+        """Post-success hook: debit exactly one credit for this delivery."""
+        try:
+            result = self.customers.charge_delivery(
+                claimed.delivery_id, claimed.destination_id
+            )
+        except Exception:  # noqa: BLE001 - accounting must never undo a send
+            log.exception("credit charge failed for delivery %s", claimed.delivery_id)
+            return
+        if result and result.get("charged"):
+            log.info(
+                "delivery %s charged to customer %s (balance %s)",
+                claimed.delivery_id, result.get("customer_code"), result.get("balance"),
+            )
+
+    def pause_forwarding(self, actor: str = "manager") -> None:
+        """Pause sends only: collection, panel and queue inspection keep working."""
+        self.state.set_forwarding_paused(True)
+        self.state.audit(actor, "pause_forwarding", "setting", "forwarding_paused",
+                         {"value": True})
+
+    def resume_forwarding(self, actor: str = "manager") -> None:
+        self.state.set_forwarding_paused(False)
+        self.state.audit(actor, "resume_forwarding", "setting", "forwarding_paused",
+                         {"value": False})
+
+
+--------------------------------------------------------------------
+FILE: mpp/customers/service.py  (lines 555-640)
+--------------------------------------------------------------------
+
+    # -------------------------------------------------------------- accounting
+
+    def charge_delivery(self, delivery_id: int, destination_id: int,
+                        count: int = 1) -> dict[str, Any] | None:
+        """Debit one credit for a confirmed delivery — exactly once.
+
+        Returns None when the destination has no customer (nothing to invoice),
+        otherwise a dict describing the ledger row. A repeat call for the same
+        delivery returns ``charged=False`` and never changes the balance.
+        """
+        with self.db.session() as session:
+            existing = (
+                session.query(CreditTransaction)
+                .filter(CreditTransaction.delivery_id == delivery_id)
+                .first()
+            )
+            if existing is not None:
+                return {
+                    "charged": False,
+                    "duplicate": True,
+                    "customer_id": existing.customer_id,
+                    "balance": int(existing.balance_after),
+                    "transaction_id": existing.id,
+                }
+            destination = session.get(Destination, destination_id)
+            if destination is None or destination.customer_id is None:
+                return None
+            customer = session.get(Customer, destination.customer_id)
+            if customer is None:
+                return None
+            self._ensure_period(session, customer)
+            was_blocked = blocked_reason(customer)
+            customer.balance = int(customer.balance or 0) - int(count)
+            customer.quota_used = int(customer.quota_used or 0) + int(count)
+            tx = CreditTransaction(
+                customer_id=customer.id,
+                delivery_id=delivery_id,
+                kind="debit",
+                amount=-int(count),
+                balance_after=customer.balance,
+                quota_used_after=customer.quota_used,
+                note=f"ارسال موفق #{delivery_id}",
+                actor="system",
+            )
+            session.add(tx)
+            session.flush()
+            blocked = blocked_reason(customer)
+            result = {
+                "charged": True,
+                "duplicate": False,
+                "customer_id": customer.id,
+                "customer_code": customer.code,
+                "balance": int(customer.balance),
+                "transaction_id": tx.id,
+                "quota_used": int(customer.quota_used),
+                "quota_limit": int(customer.quota_limit or 0),
+                "blocked_reason": blocked,
+            }
+            customer_id = int(customer.id)
+            balance = int(customer.balance)
+            session.commit()
+        if blocked and blocked != was_blocked:
+            self._audit(
+                "customer_service_blocked", customer_id,
+                {"reason": blocked, "balance": balance, "delivery_id": delivery_id},
+                actor="system",
+            )
+        return result
+
+    def remaining_notice(self, customer_id: int) -> str:
+        with self.db.session() as session:
+            customer = self._get(session, customer_id)
+            return self._notice_text(customer)
+
+    def _notice_text(self, customer: Customer) -> str:
+        balance = int(customer.balance or 0)
+        lines = [
+            f"اعتبار باقیمانده شما برای فوروارد: {balance}",
+            f"واحد محاسبه: {CREDIT_UNIT_FA}",
+        ]
+        if customer.quota_limit:
+            left = max(0, int(customer.quota_limit) - int(customer.quota_used or 0))
+            lines.append(f"سهمیهٔ این دوره: {left} از {int(customer.quota_limit)}")
+        reason = blocked_reason(customer)
+        if reason is not None:

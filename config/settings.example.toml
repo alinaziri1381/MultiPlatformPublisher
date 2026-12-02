@@ -1,0 +1,125 @@
+# MultiPlatformPublisher - example configuration
+# Copy to config/settings.toml and edit.
+
+[app]
+# Mock mode: all publishing goes through MockAdapter, no real network calls.
+mock_mode = false
+# Zero External Staging: never upload media to a public server.
+allow_external_staging = false
+
+[scheduler]
+# Target architecture is 24/7; set true only if you need quiet hours.
+window_enabled = false
+window_start = "10:00"
+window_end = "22:00"
+batch_size = 5
+batch_gap_seconds = 15.0
+inter_batch_gap_seconds = 60.0
+poll_interval_seconds = 2.0
+drain_grace_seconds = 60
+# Conservative send ceiling (hard-clamped to 1..20 by the engine).
+# 5/minute = one send every 12 seconds at most, regardless of batch gaps.
+max_sends_per_minute = 5
+# Slow down further after FloodWait/timeouts and recover gradually.
+adaptive_slowdown = true
+# After an outage/idle this long, wait `send_resume_grace_seconds` before the
+# first send so a reconnect never produces a backlog burst.
+send_idle_reset_seconds = 300.0
+send_resume_grace_seconds = 30.0
+# Delivery is strictly serial (one forward at a time).
+max_concurrent_accounts = 1
+# Cache destination permission checks (getChatMember) for this many seconds.
+permission_cache_seconds = 3600
+# A `publishing` claim older than this is treated as abandoned (ambiguous).
+claim_lease_seconds = 600
+# VPN route probe cadence; the kill switch is re-checked before every send.
+kill_switch_interval_seconds = 15
+
+[database]
+url = "sqlite:///data/mpp.db"
+
+[security]
+# The master key is protected with DPAPI on Windows. The plaintext fallback
+# is OFF by default: a key DPAPI cannot open is an error, never a silent
+# downgrade to an unencrypted key. Enable it only on a development machine
+# where DPAPI does not exist.
+allow_plaintext_fallback = false
+
+[telegram]
+# ONE manager bot collects channel posts and publishes them. The bot must be
+# an administrator in the source channel and have posting rights in every
+# destination.
+# A personal account (virtual number) is optional and only used by
+# `mpp auth`, `mpp join-links`, `mpp add-bot-to-groups`, `mpp export-invites`
+# and the kind="user" sender for groups that forbid bots.
+bot_enabled = false
+# Created with: mpp add-account --kind bot --label alinaziribot --token ...
+# The manager bot is @alinaziribot; every other bot is a sub-bot.
+# The first bot in the database is never selected automatically.
+admin_bot_account_id = 0
+# Optional explicit token; a stored manager-bot account is preferred.
+bot_token = ""
+admin_ids = []
+update_poll_timeout = 25
+album_debounce_seconds = 2.0
+# "forward" posts the ORIGINAL message with "Forwarded from <source>".
+# "copy" re-posts content without attribution (explicit opt-in only).
+forward_mode = "forward"
+# If the sending account cannot see/forward the source: "review" stops for a
+# manager; "copy" re-posts without attribution (explicit opt-in only).
+forward_fallback = "review"
+# Personal account (Telethon). Create api_id/api_hash at
+# https://my.telegram.org -> API development tools. Leave 0/"" to keep the
+# bot-only setup; the user-account commands then refuse to run.
+api_id = 0
+api_hash = ""
+user_phone = ""
+user_session_path = "data/user.session"
+# Bot that join-links / add-bot-to-groups adds to every joined group.
+bot_username = "alinaziribot"
+# Optional explicit Bot API proxy. Empty = use the [proxy] section below.
+proxy_url = ""
+# Route-isolation kill switch: keep false when using the local tunnel.
+require_vpn_isolation = false
+
+[proxy]
+# Local tunnel listener (the owner's own client or the core binary this
+# project starts). MPP never creates a remote server or a subscription.
+# Import the owner's configuration first: mpp proxy import <file>
+#   type: socks5 | http | mtproto (mtproto is only used by the user session)
+enabled = false
+# true = fail closed: if the listener is not reachable, no direct connection is
+# made and both sending and getUpdates stay blocked until it is back.
+required = true
+type = "socks5"
+host = "127.0.0.1"
+socks_port = 10808
+http_port = 10809
+# Start tools/xray/xray.exe (or tools/sing-box/sing-box.exe) with the engine.
+autostart = false
+# Optional explicit core path; empty = the tools/ paths above.
+core_path = ""
+# Owner-only folder for the imported secret and generated core config.
+store_dir = "config/proxy"
+
+[instagram]
+enabled = false
+allow_external_staging_url = false
+
+[bale]
+enabled = false
+
+[rubika]
+enabled = false
+
+[backup]
+enabled = true
+dir = "data/backups"
+keep_daily = 7
+keep_weekly = 4
+
+[logging]
+dir = "logs"
+level = "INFO"
+max_bytes = 5000000
+backup_count = 10

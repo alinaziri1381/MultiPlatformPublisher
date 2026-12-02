@@ -1,0 +1,394 @@
+====================================================================
+PASTE 2A of 2 - CODE EXCERPTS (schema, models, queue)
+====================================================================
+
+Verbatim repository excerpts with file path and line range; line endings
+normalized. Ask for any other file by path instead of guessing.
+
+--------------------------------------------------------------------
+FILE: mpp/database/migrations.py  (lines 1-145)
+--------------------------------------------------------------------
+from __future__ import annotations
+
+import logging
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+
+from .models import Base
+
+log = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 7
+SCHEMA_NAME = "initial"
+
+
+def _columns(conn, table: str) -> set[str]:
+    rows = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+    return {row[1] for row in rows}
+
+
+def _has_table(conn, table: str) -> bool:
+    row = conn.execute(
+        text("SELECT name FROM sqlite_master WHERE type='table' AND name=:name"),
+        {"name": table},
+    ).fetchone()
+    return row is not None
+
+
+# (version, name, apply) applied in order and only when the recorded version is lower.
+MIGRATIONS: list[tuple[int, str, callable]] = [
+    (
+        2,
+        "account_flood_until",
+        lambda conn: (
+            _has_table(conn, "accounts")
+            and "flood_until" not in _columns(conn, "accounts")
+            and conn.execute(text("ALTER TABLE accounts ADD COLUMN flood_until DATETIME"))
+        ),
+    ),
+    (
+        3,
+        "source_collector_account",
+        lambda conn: _add_source_collector_column(conn),
+    ),
+    (
+        4,
+        "telegram_updates_inbox",
+        lambda conn: _create_telegram_updates_table(conn),
+    ),
+    (
+        5,
+        "error_classification_and_queue_indexes",
+        lambda conn: _add_error_class_and_indexes(conn),
+    ),
+    (
+        6,
+        "customer_credit_accounts",
+        lambda conn: _add_destination_customer_column(conn),
+    ),
+    (
+        7,
+        "customer_reminder_date",
+        lambda conn: _add_customer_reminder_column(conn),
+    ),
+]
+
+
+def _add_customer_reminder_column(conn) -> None:
+    """Track the last subscription reminder day (one reminder per day)."""
+    if not _has_table(conn, "customers"):
+        return
+    if "last_reminder_date" in _columns(conn, "customers"):
+        return
+    conn.execute(
+        text("ALTER TABLE customers ADD COLUMN last_reminder_date DATETIME")
+    )
+
+
+def _add_error_class_and_indexes(conn) -> None:
+    """Additive only: two nullable columns and covering indexes for the claim."""
+    for table in ("deliveries", "delivery_attempts"):
+        if not _has_table(conn, table):
+            continue
+        if "error_class" not in _columns(conn, table):
+            conn.execute(
+                text(f"ALTER TABLE {table} ADD COLUMN error_class VARCHAR(16)")
+            )
+    if _has_table(conn, "deliveries"):
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_deliveries_status_not_before "
+                "ON deliveries (status, not_before)"
+            )
+        )
+    if _has_table(conn, "publication_jobs"):
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_jobs_message_status "
+                "ON publication_jobs (message_id, status)"
+            )
+        )
+
+
+def _add_destination_customer_column(conn) -> None:
+    """Link existing destinations to a customer account (additive, nullable).
+
+    The `customers` / `credit_transactions` tables are created by create_all;
+    only the new column on the existing `destinations` table needs SQL here.
+    """
+    if not _has_table(conn, "destinations"):
+        return
+    if not _has_table(conn, "customers"):
+        return
+    if "customer_id" not in _columns(conn, "destinations"):
+        conn.execute(
+            text(
+                "ALTER TABLE destinations ADD COLUMN customer_id INTEGER "
+                "REFERENCES customers(id)"
+            )
+        )
+    conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_destinations_customer_id "
+            "ON destinations (customer_id)"
+        )
+    )
+
+
+def _recorded_version(engine: Engine) -> int | None:
+    """Highest applied migration, or None when the database is brand new."""
+    with engine.connect() as conn:
+        if not _has_table(conn, "schema_migrations"):
+            return None
+        row = conn.execute(text("SELECT MAX(version) FROM schema_migrations")).scalar()
+        return int(row) if row is not None else None
+
+
+def pending_versions(engine: Engine) -> list[int]:
+    """Migration versions that would be applied right now (read-only)."""
+    current = _recorded_version(engine)
+    floor = current if current is not None else 1
+    return [version for version, _name, _apply in MIGRATIONS if version > floor]
+
+--------------------------------------------------------------------
+FILE: mpp/database/models.py  (lines 195-262)
+--------------------------------------------------------------------
+
+    message: Mapped["Message"] = relationship()
+    deliveries: Mapped[list["Delivery"]] = relationship(back_populates="job")
+
+
+class Delivery(Base):
+    __tablename__ = "deliveries"
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "destination_id", "operation_type",
+            name="uq_delivery_job_destination_operation",
+        ),
+        Index("ix_delivery_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("publication_jobs.id", ondelete="CASCADE"), index=True)
+    destination_id: Mapped[int] = mapped_column(ForeignKey("destinations.id"), index=True)
+    operation_type: Mapped[str] = mapped_column(String(16), default="channel_post")
+    status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # permanent | temporary | ambiguous (see core.error_policy)
+    error_class: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    remote_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    not_before: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    job: Mapped["PublicationJob"] = relationship(back_populates="deliveries")
+    destination: Mapped["Destination"] = relationship()
+    attempts_log: Mapped[list["DeliveryAttempt"]] = relationship(back_populates="delivery")
+
+
+class DeliveryAttempt(Base):
+    __tablename__ = "delivery_attempts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    delivery_id: Mapped[int] = mapped_column(
+        ForeignKey("deliveries.id", ondelete="CASCADE"), index=True
+    )
+    attempt_no: Mapped[int] = mapped_column(Integer, default=1)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    outcome: Mapped[str] = mapped_column(String(24), default="unknown")
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # permanent | temporary | ambiguous; kept forever with the attempt history.
+    error_class: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    remote_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+
+    delivery: Mapped["Delivery"] = relationship(back_populates="attempts_log")
+
+
+class Link(Base):
+    __tablename__ = "links"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    normalized_url: Mapped[str] = mapped_column(String(1024), unique=True, index=True)
+    chat_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    title: Mapped[str] = mapped_column(String(512), default="")
+    member_count: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(24), default="discovered", index=True)
+    joined_by_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    first_seen_message_id: Mapped[int | None] = mapped_column(
+        ForeignKey("messages.id"), nullable=True
+    )
+
+--------------------------------------------------------------------
+FILE: mpp/database/models.py  (lines 305-365)
+--------------------------------------------------------------------
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Customer(Base):
+    """A paying customer of the forwarding service (owner-managed record).
+
+    Identity is an owner-chosen code; this table deliberately stores no phone
+    number, no Telegram user id and no bot credential.
+    """
+
+    __tablename__ = "customers"
+    __table_args__ = (UniqueConstraint("code", name="uq_customer_code"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), index=True)
+    display_name: Mapped[str] = mapped_column(String(256), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active|suspended
+    # Remaining forwarding credits (can go negative; the owner tops it up).
+    balance: Mapped[int] = mapped_column(Integer, default=0)
+    # Usage quota per period; 0 = unlimited.
+    quota_limit: Mapped[int] = mapped_column(Integer, default=0)
+    quota_used: Mapped[int] = mapped_column(Integer, default=0)
+    period_start: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    period_days: Mapped[int] = mapped_column(Integer, default=30)
+    # Last day a "period is ending" reminder was queued (one per day max).
+    last_reminder_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Existing configured destination whose chat receives the balance notice.
+    notify_destination_id: Mapped[int | None] = mapped_column(
+        ForeignKey("destinations.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    transactions: Mapped[list["CreditTransaction"]] = relationship(back_populates="customer")
+
+
+class CreditTransaction(Base):
+    """Append-only credit ledger. Debits are unique per delivery (idempotent)."""
+
+    __tablename__ = "credit_transactions"
+    __table_args__ = (
+        UniqueConstraint("delivery_id", name="uq_credit_transaction_delivery"),
+        Index("ix_credit_transaction_customer_created", "customer_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(
+        ForeignKey("customers.id", ondelete="CASCADE"), index=True
+    )
+    delivery_id: Mapped[int | None] = mapped_column(
+        ForeignKey("deliveries.id", ondelete="SET NULL"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String(16), default="debit")  # credit|debit|adjustment
+    amount: Mapped[int] = mapped_column(Integer, default=0)  # signed
+    balance_after: Mapped[int] = mapped_column(Integer, default=0)
+    quota_used_after: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(Text, default="")
+    actor: Mapped[str] = mapped_column(String(64), default="system")
+    # Customer notice delivery state (never silently dropped).
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+--------------------------------------------------------------------
+FILE: mpp/core/queue_manager.py  (lines 85-182)
+--------------------------------------------------------------------
+        """Durable queue. By default jobs NEVER expire (a VPN outage or a
+        multi-day pause must not silently drop pending deliveries). Pass
+        ttl_hours explicitly to re-enable auto-expiry."""
+        self.db = db
+        self.ttl = timedelta(hours=ttl_hours) if ttl_hours else None
+        self.metrics = metrics
+
+    def enqueue(
+        self,
+        message_id: int,
+        routes,
+        priority: int = 0,
+        run_id: int | None = None,
+        expires_at: datetime | None = None,
+    ) -> EnqueueResult:
+        """Idempotent enqueue: one active job per message.
+
+        Re-running the pipeline for the same message (a retried collector
+        flush, a crash between ingest and enqueue, a manual re-route) must not
+        create a second job and double-post. Missing destinations are added to
+        the existing active job; existing ones are left untouched.
+        """
+        with self.db.session() as session:
+            active = (
+                session.query(PublicationJob)
+                .filter(
+                    PublicationJob.message_id == message_id,
+                    PublicationJob.status.in_(["queued", "running"]),
+                )
+                .order_by(PublicationJob.id.asc())
+                .first()
+            )
+            if active is not None:
+                existing = {
+                    (delivery.destination_id, delivery.operation_type)
+                    for delivery in active.deliveries
+                }
+                added = 0
+                for route in routes:
+                    key = (route.destination_id, route.operation_type)
+                    if key in existing:
+                        continue
+                    session.add(
+                        Delivery(
+                            job_id=active.id,
+                            destination_id=route.destination_id,
+                            operation_type=route.operation_type,
+                            status="pending",
+                        )
+                    )
+                    existing.add(key)
+                    added += 1
+                session.commit()
+                session.refresh(active)
+                delivery_ids = tuple(sorted(d.id for d in active.deliveries))
+                if added and self.metrics is not None:
+                    self.metrics.incr("delivery_enqueued", float(added))
+                return EnqueueResult(active.id, delivery_ids, False)
+
+            job = PublicationJob(
+                message_id=message_id,
+                run_id=run_id,
+                status="queued",
+                priority=priority,
+                expires_at=expires_at if expires_at is not None else (
+                    utcnow() + self.ttl if self.ttl is not None else None
+                ),
+            )
+            session.add(job)
+            session.flush()
+
+            delivery_ids: list[int] = []
+            for route in routes:
+                delivery = Delivery(
+                    job_id=job.id,
+                    destination_id=route.destination_id,
+                    operation_type=route.operation_type,
+                    status="pending",
+                )
+                session.add(delivery)
+                session.flush()
+                delivery_ids.append(delivery.id)
+
+            session.commit()
+            if self.metrics is not None:
+                self.metrics.incr("job_enqueued")
+                self.metrics.incr("delivery_enqueued", float(len(delivery_ids)))
+            return EnqueueResult(job.id, tuple(delivery_ids), True)
+
+    def claim_next(self, account_id: int) -> ClaimedDelivery | None:
+        now = utcnow()
+        with self.db.session() as session:
+            delivery_id = session.execute(
+                CLAIM_SQL, {"account_id": account_id, "now": now}
+            ).scalar()
+            if not delivery_id:
+                return None
+

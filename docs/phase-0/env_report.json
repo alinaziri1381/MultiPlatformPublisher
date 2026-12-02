@@ -1,0 +1,110 @@
+{
+  "generated_at": "2026-11-23T10:07:43.698596+00:00",
+  "host": "e2b.local",
+  "platform": {
+    "system": "Linux",
+    "release": "6.1.189+",
+    "version": "#1 SMP PREEMPT_DYNAMIC Mon Nov  2 21:08:28 UTC 2026",
+    "machine": "x86_64"
+  },
+  "python": "3.13.18",
+  "checks": [
+    {
+      "check": "check_os",
+      "ok": false,
+      "severity": "warning",
+      "system": "Linux",
+      "release": "6.1.189+",
+      "version": "#1 SMP PREEMPT_DYNAMIC Mon Nov  2 21:08:28 UTC 2026",
+      "build": null,
+      "machine": "x86_64",
+      "note": "Windows 10 (build >= 10240) / Windows 11 (build >= 22000) required"
+    },
+    {
+      "check": "check_python",
+      "ok": true,
+      "severity": "critical",
+      "version": "3.13.18",
+      "implementation": "CPython",
+      "note": "Python 3.11+ required"
+    },
+    {
+      "check": "check_admin_rights",
+      "ok": null,
+      "note": "skipped: not Windows"
+    },
+    {
+      "check": "check_disk_space",
+      "ok": true,
+      "severity": "critical",
+      "free_gb": 21.5,
+      "total_gb": 26.2,
+      "note": ">= 5 GB free required"
+    },
+    {
+      "check": "check_sqlite_wal",
+      "ok": true,
+      "severity": "critical",
+      "sqlite_version": "3.46.1",
+      "journal_mode": "wal",
+      "foreign_keys": 1,
+      "busy_timeout_ms": 10000,
+      "synchronous": 1
+    },
+    {
+      "check": "check_dpapi",
+      "ok": null,
+      "note": "skipped: not Windows"
+    },
+    {
+      "check": "check_mutex",
+      "ok": null,
+      "note": "skipped: not Windows"
+    },
+    {
+      "check": "check_vpn_adapters",
+      "ok": null,
+      "note": "skipped: not Windows"
+    },
+    {
+      "check": "check_optional_modules",
+      "ok": true,
+      "severity": "info",
+      "modules": {
+        "telethon": false,
+        "aiogram": false,
+        "aiohttp_socks": false,
+        "python_socks": false,
+        "PIL": true,
+        "sqlalchemy": false,
+        "alembic": false,
+        "cryptography": false,
+        "psutil": true,
+        "openpyxl": true
+      },
+      "missing": [
+        "telethon",
+        "aiogram",
+        "aiohttp_socks",
+        "python_socks",
+        "sqlalchemy",
+        "alembic",
+        "cryptography"
+      ],
+      "note": "informational; installed during Phase 1"
+    }
+  ],
+  "summary": {
+    "total": 9,
+    "hard_failures": [],
+    "warnings": [
+      "check_os"
+    ],
+    "skipped": [
+      "check_admin_rights",
+      "check_dpapi",
+      "check_mutex",
+      "check_vpn_adapters"
+    ]
+  }
+}

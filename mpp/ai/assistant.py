@@ -1,0 +1,553 @@
+"""Owner-configurable AI support assistant (OpenAI-compatible chat API).
+
+Two pieces live here and nowhere else:
+
+* :class:`AiAssistantSettings` — reads/writes the **single** ``settings`` row
+  ``ai_assistant.settings``. The API key is encrypted with the project's
+  ``CryptoBox`` (AES-256-GCM) under its own AAD, exactly like bot tokens, and
+  never leaves this module in plaintext: every screen gets a mask and a
+  "has key" flag.
+* :class:`AiAssistantClient` — an async ``httpx`` client for
+  ``POST {base_url}/chat/completions`` with a 15-second timeout and explicit
+  handling for 401, 429, timeouts and network failures. It returns data, never
+  raises, so the bot's polling loop can never die because an LLM is down.
+
+The request travels the same local tunnel as Telegram: the ``[proxy]`` listener
+(SOCKS5/HTTP) is resolved with the Bot API's own proxy code, and a configured
+tunnel that is down fails closed with ``PROXY_UNAVAILABLE`` instead of falling
+back to a direct connection (which cannot reach the API on these networks).
+See :mod:`mpp.ai.transport`.
+
+The bot layer (``mpp/admin/control_panel.py``) owns prompts, typing action,
+history memory and the human-support fallback; this module stays transport-only.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import time
+from dataclasses import dataclass
+from typing import Any, Iterable
+
+import httpx
+from sqlalchemy import select
+
+from ..database.models import Setting
+from ..platforms.proxy import ProxyConfigError, resolve_proxy_url
+from ..security.crypto import CryptoError
+from .quota import LIMIT_FIELDS, QuotaLimits
+from .transport import AsyncProxiedTransport, SOCKS_SCHEMES, ProxyStatus, proxy_status
+
+log = logging.getLogger(__name__)
+
+SETTINGS_KEY = "ai_assistant.settings"
+DEFAULT_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_MODEL = "gpt-4o-mini"
+SUPPORT_HANDLE = "@Alinazirii"
+SUPPORT_URL = "https://t.me/Alinazirii"
+MASK = "••••••••"
+MAX_TIMEOUT_SECONDS = 15.0
+
+DEFAULT_SYSTEM_PROMPT = """تو «دستیار هوشمند سامانهٔ فورواردر و مدیریت محتوای علی نظیری» هستی.
+این سامانه محتوای کانال تلگرام مشتری را به‌صورت خودکار در گروه‌ها و کانال‌های تلگرام و همچنین استوری اینستاگرام و کانال روبیکا منتشر می‌کند؛ با صف ارسال، سهمیهٔ روزانه و گزارش تحویل برای هر مقصد.
+
+قواعد پاسخ:
+- فارسی، کوتاه (حداکثر سه پاراگراف)، محترمانه و بدون وعدهٔ قطعی.
+- دربارهٔ تعرفه‌ها فقط کلی صحبت کن: پلن‌های پایه، حرفه‌ای و نامحدود با بازهٔ قیمت. قیمت دقیق، موجودی اعتبار و وضعیت پرداخت را فقط پشتیبان انسانی اعلام می‌کند.
+- برای خرید، تمدید، مشکل پرداخت، لغو اشتراک یا هر درخواست مالی و حساب، کاربر را به پشتیبان انسانی @Alinazirii ارجاع بده.
+- راهنمای فنی کوتاه بده: افزودن ربات به گروه و ادمین کردن آن، اتصال دو ربات اختصاصی، ثبت کانال مبدأ، انتخاب مقصدها و مشاهدهٔ گزارش مصرف.
+- هرگز کلید API، توکن ربات، رمز، شناسهٔ داخلی یا اطلاعات محرمانه را بازگو نکن و دربارهٔ آن‌ها حدس نزن.
+- اگر پاسخ را نمی‌دانی، صادقانه بگو و به @Alinazirii ارجاع بده."""
+
+
+class AiSettingsError(ValueError):
+    """Owner-facing validation error (Persian, shown in the panel)."""
+
+
+@dataclass(frozen=True)
+class AssistantReply:
+    ok: bool
+    text: str = ""
+    model: str = ""
+    latency_ms: int = 0
+    error_code: str = ""
+    error_text: str = ""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "text": self.text,
+            "model": self.model,
+            "latency_ms": self.latency_ms,
+            "error_code": self.error_code,
+            "error_text": self.error_text,
+        }
+
+
+class AiAssistantSettings:
+    """The one settings row, with the API key encrypted at rest."""
+
+    def __init__(self, db, crypto, state=None, *, config=None) -> None:
+        self.db = db
+        self.crypto = crypto
+        self.state = state
+        # The tunnel lives in [proxy]; the assistant borrows the Bot API route.
+        self.config = config
+
+    # ------------------------------------------------------------------ crypto
+    @staticmethod
+    def _aad() -> bytes:
+        return b"ai_assistant:api_key"
+
+    def _encrypt_key(self, value: str) -> str:
+        return base64.b64encode(
+            self.crypto.encrypt_text(value, self._aad())
+        ).decode("ascii")
+
+    def _decrypt_key(self, blob: str) -> str:
+        if not blob:
+            return ""
+        try:
+            return self.crypto.decrypt_text(
+                base64.b64decode(blob.encode("ascii")), self._aad()
+            )
+        except (CryptoError, ValueError):
+            # A rotated master key must not crash every screen; the panel shows
+            # "key unreadable" and the owner re-enters it.
+            log.warning("stored AI api key cannot be decrypted with the current key")
+            return ""
+
+    # ------------------------------------------------------------------- audit
+    def _audit(self, action: str, detail: dict[str, Any], actor: str = "manager") -> None:
+        if self.state is None:
+            return
+        try:
+            self.state.audit(actor, action, "ai_assistant", "", detail)
+        except Exception:  # noqa: BLE001 - audit must never block settings
+            pass
+
+    # ------------------------------------------------------------------ reads
+    def _row(self) -> dict[str, Any]:
+        with self.db.session() as session:
+            row = session.scalar(select(Setting).where(Setting.key == SETTINGS_KEY))
+            if row is None or not row.value_json:
+                return {}
+            try:
+                data = json.loads(row.value_json)
+            except (TypeError, ValueError):
+                return {}
+            return data if isinstance(data, dict) else {}
+
+    def raw(self) -> dict[str, Any]:
+        """Full stored record, including the encrypted key (never log this)."""
+        return self._row()
+
+    def api_key(self) -> str:
+        return self._decrypt_key(str(self._row().get("api_key_secret") or ""))
+
+    # ------------------------------------------------------------------ proxy
+    def proxy_url(self) -> str:
+        """The local tunnel URL for LLM calls, or "" for a direct connection."""
+        config = self.config
+        if config is None:
+            return ""
+        configured = str(getattr(getattr(config, "telegram", None), "proxy_url", "") or "")
+        try:
+            return resolve_proxy_url(configured)
+        except ProxyConfigError:
+            return ""
+
+    def proxy_required(self) -> bool:
+        proxy = getattr(self.config, "proxy", None) if self.config is not None else None
+        return bool(
+            proxy is not None
+            and getattr(proxy, "enabled", False)
+            and getattr(proxy, "required", False)
+        )
+
+    def proxy_status(self, *, probe: bool = False) -> ProxyStatus:
+        return proxy_status(self.proxy_url(), probe=probe)
+
+    # ------------------------------------------------------------------ limits
+    def daily_limits(self) -> QuotaLimits:
+        """Effective daily caps (stored value, else the safe default)."""
+        return QuotaLimits.from_settings(self._row())
+
+    @staticmethod
+    def _clean_limit(kind: str, value: str) -> int:
+        field = LIMIT_FIELDS.get(kind)
+        if field is None:
+            raise AiSettingsError("نوع سقف مصرف ناشناخته است")
+        _name, _default, ceiling = field
+        # The panel is Persian: accept ۱۲۳ as well as 123.
+        digits = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+        text = str(value or "").strip().translate(digits).replace("٬", "").replace(",", "")
+        if not text.isdigit():
+            raise AiSettingsError("سقف مصرف باید یک عدد کامل باشد (۰ = بی‌سقف)")
+        number = int(text)
+        if number > ceiling:
+            raise AiSettingsError(f"سقف مصرف نباید از {ceiling} بیشتر باشد")
+        return number
+
+    def set_daily_limit(
+        self, kind: str, value: str, *, actor: str = "manager"
+    ) -> dict[str, Any]:
+        """kind = user|chat|token; 0 removes the cap."""
+        number = self._clean_limit(kind, value)
+        field, _default, _ceiling = LIMIT_FIELDS[kind]
+        data = self._row()
+        data[field] = number
+        self._write(data)
+        self._audit(
+            "ai_assistant_limit_updated", {"kind": kind, "limit": number}, actor
+        )
+        return self.public()
+
+    def public(self) -> dict[str, Any]:
+        """Everything a screen may show: never the key itself."""
+        data = self._row()
+        key = self._decrypt_key(str(data.get("api_key_secret") or ""))
+        base_url = str(data.get("base_url") or DEFAULT_BASE_URL)
+        model = str(data.get("model_name") or DEFAULT_MODEL)
+        prompt = str(data.get("system_prompt") or DEFAULT_SYSTEM_PROMPT)
+        route = self.proxy_status()
+        limits = self.daily_limits()
+        return {
+            "limits": {
+                "user": limits.user_requests,
+                "chat": limits.chat_requests,
+                "tokens": limits.user_tokens,
+            },
+            "proxy_url": route.display,
+            "proxy_active": route.configured,
+            "proxy_kind": route.kind,
+            "proxy_required": self.proxy_required(),
+            "enabled": bool(data.get("enabled", False)),
+            "base_url": base_url,
+            "model_name": model,
+            "system_prompt": prompt,
+            "system_prompt_preview": prompt.replace("\n", " ")[:160],
+            "api_key_masked": MASK if key else "—",
+            "api_key_present": bool(key),
+            "ready": bool(data.get("enabled", False) and key and base_url and model),
+            "settings_key": SETTINGS_KEY,
+        }
+
+    # ----------------------------------------------------------------- writes
+    def _write(self, data: dict[str, Any]) -> None:
+        payload = json.dumps(data, ensure_ascii=False)
+        with self.db.session() as session:
+            row = session.get(Setting, SETTINGS_KEY)
+            if row is None:
+                row = Setting(key=SETTINGS_KEY, value_json=payload)
+                session.add(row)
+            else:
+                row.value_json = payload
+            session.commit()
+
+    @staticmethod
+    def _clean_base_url(value: str) -> str:
+        text = str(value or "").strip().rstrip("/")
+        if not text:
+            raise AiSettingsError("آدرس پایه (Base URL) نمی‌تواند خالی باشد")
+        if not text.lower().startswith(("http://", "https://")):
+            raise AiSettingsError("آدرس پایه باید با http:// یا https:// شروع شود")
+        if len(text) > 300:
+            raise AiSettingsError("آدرس پایه بیش از ۳۰۰ نویسه است")
+        if " " in text:
+            raise AiSettingsError("آدرس پایه نباید فاصله داشته باشد")
+        return text
+
+    @staticmethod
+    def _clean_model(value: str) -> str:
+        text = str(value or "").strip()
+        if not text:
+            raise AiSettingsError("نام مدل نمی‌تواند خالی باشد")
+        if len(text) > 128:
+            raise AiSettingsError("نام مدل بیش از ۱۲۸ نویسه است")
+        return text
+
+    @staticmethod
+    def _clean_key(value: str) -> str:
+        text = str(value or "").strip()
+        if len(text) < 8:
+            raise AiSettingsError("کلید API کوتاه‌تر از حد معتبر است")
+        if len(text) > 512:
+            raise AiSettingsError("کلید API بیش از ۵۱۲ نویسه است")
+        return text
+
+    @staticmethod
+    def _clean_prompt(value: str) -> str:
+        text = str(value or "").strip()
+        if not text:
+            raise AiSettingsError("راهنمای سیستم نمی‌تواند خالی باشد")
+        if len(text) > 8000:
+            raise AiSettingsError("راهنمای سیستم بیش از ۸۰۰۰ نویسه است")
+        return text
+
+    def set_enabled(self, enabled: bool, *, actor: str = "manager") -> dict[str, Any]:
+        data = self._row()
+        data["enabled"] = bool(enabled)
+        self._write(data)
+        self._audit("ai_assistant_toggled", {"enabled": bool(enabled)}, actor)
+        return self.public()
+
+    def set_api_key(self, value: str, *, actor: str = "manager") -> dict[str, Any]:
+        key = self._clean_key(value)
+        data = self._row()
+        data["api_key_secret"] = self._encrypt_key(key)
+        self._write(data)
+        # The value itself never reaches the audit row, the log or the DB plain.
+        self._audit("ai_assistant_key_updated", {"key_length": len(key)}, actor)
+        return self.public()
+
+    def set_base_url(self, value: str, *, actor: str = "manager") -> dict[str, Any]:
+        url = self._clean_base_url(value)
+        data = self._row()
+        data["base_url"] = url
+        self._write(data)
+        self._audit("ai_assistant_base_url_updated", {"base_url": url}, actor)
+        return self.public()
+
+    def set_model(self, value: str, *, actor: str = "manager") -> dict[str, Any]:
+        model = self._clean_model(value)
+        data = self._row()
+        data["model_name"] = model
+        self._write(data)
+        self._audit("ai_assistant_model_updated", {"model_name": model}, actor)
+        return self.public()
+
+    def set_system_prompt(self, value: str, *, actor: str = "manager") -> dict[str, Any]:
+        prompt = self._clean_prompt(value)
+        data = self._row()
+        data["system_prompt"] = prompt
+        self._write(data)
+        self._audit(
+            "ai_assistant_prompt_updated", {"prompt_length": len(prompt)}, actor
+        )
+        return self.public()
+
+
+class AiAssistantClient:
+    """Async OpenAI-compatible chat client. Never raises at the boundary."""
+
+    def __init__(self, settings: AiAssistantSettings, *,
+                 timeout: float = MAX_TIMEOUT_SECONDS,
+                 transport: httpx.AsyncBaseTransport | None = None,
+                 proxy_url: str = "") -> None:
+        self.settings = settings
+        self.timeout = min(float(timeout or MAX_TIMEOUT_SECONDS), MAX_TIMEOUT_SECONDS)
+        # An explicit transport (tests, mock proxy) always wins over the tunnel.
+        self._transport = transport
+        self._proxy_override = str(proxy_url or "").strip()
+        # The one-line prompt the [🧪 تست اتصال] button sends.
+        self.test_prompt = "این یک پیام تست اتصال است؛ در یک پاسخ کوتاه بگو سالم هستی."
+
+    # ------------------------------------------------------------------ route
+    def proxy_url(self) -> str:
+        """Resolved tunnel URL for model calls ("" = direct connection)."""
+        if self._proxy_override:
+            try:
+                return resolve_proxy_url(self._proxy_override)
+            except ProxyConfigError:
+                return ""
+        return self.settings.proxy_url()
+
+    def _client(self) -> httpx.AsyncClient:
+        proxy = self.proxy_url()
+        options: dict[str, Any] = {}
+        if self._transport is not None:
+            options["transport"] = self._transport
+        elif proxy.lower().startswith(SOCKS_SCHEMES):
+            # No socksio here: the project's own SOCKS5 dialer is the backend.
+            options["transport"] = AsyncProxiedTransport(proxy)
+        elif proxy:
+            options["proxy"] = proxy
+        return httpx.AsyncClient(
+            timeout=httpx.Timeout(self.timeout),
+            headers={"Accept": "application/json"},
+            **options,
+        )
+
+    def _proxy_gate(self, proxy: str) -> AssistantReply | None:
+        """Fail closed when the required tunnel listener is not up."""
+        if not proxy or self._transport is not None:
+            return None
+        route = proxy_status(proxy)
+        if route.reachable:
+            return None
+        return AssistantReply(
+            ok=False,
+            error_code="PROXY_UNAVAILABLE",
+            error_text=(
+                f"tunnel listener {route.listener} is not reachable; "
+                "refusing a direct connection to the API"
+            ),
+        )
+
+    async def complete(self, messages: Iterable[dict[str, str]], *,
+                       max_tokens: int = 700, temperature: float = 0.4) -> AssistantReply:
+        """One chat completion. Every failure is a classified ``AssistantReply``."""
+        settings = self.settings.public()
+        key = self.settings.api_key()
+        base_url = str(settings.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+        model = str(settings.get("model_name") or DEFAULT_MODEL)
+        if not key:
+            return AssistantReply(
+                ok=False, model=model,
+                error_code="NOT_CONFIGURED", error_text="API key is not set",
+            )
+        proxy = self.proxy_url()
+        blocked = self._proxy_gate(proxy)
+        if blocked is not None:
+            return blocked
+        url = f"{base_url}/chat/completions"
+        payload = {
+            "model": model,
+            "messages": list(messages),
+            "max_tokens": int(max_tokens),
+            "temperature": float(temperature),
+            # Deterministic enough for support answers, cheap for the owner.
+            "stream": False,
+        }
+        started = time.monotonic()
+        try:
+            async with self._client() as client:
+                response = await client.post(
+                    url, json=payload,
+                    headers={"Authorization": f"Bearer {key}"},
+                )
+        except (httpx.TimeoutException, httpx.ConnectError, httpx.ReadError) as exc:
+            return AssistantReply(
+                ok=False, model=model,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                error_code="NETWORK_ERROR", error_text=f"{type(exc).__name__}: {exc}",
+            )
+        except httpx.ProxyError as exc:
+            return AssistantReply(
+                ok=False, model=model,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                error_code="PROXY_UNAVAILABLE", error_text=f"{type(exc).__name__}: {exc}",
+            )
+        except httpx.HTTPError as exc:
+            return AssistantReply(
+                ok=False, model=model,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                error_code="NETWORK_ERROR", error_text=f"{type(exc).__name__}: {exc}",
+            )
+        except Exception as exc:  # noqa: BLE001 - never break the polling loop
+            log.warning("ai transport failed: %s", type(exc).__name__)
+            return AssistantReply(
+                ok=False, model=model,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                error_code="NETWORK_ERROR", error_text=type(exc).__name__,
+            )
+        latency = int((time.monotonic() - started) * 1000)
+
+        if response.status_code != 200:
+            return AssistantReply(
+                ok=False, model=model, latency_ms=latency,
+                error_code=_status_code(response.status_code),
+                error_text=_safe_error_text(response),
+            )
+        try:
+            body = response.json()
+        except ValueError:
+            return AssistantReply(
+                ok=False, model=model, latency_ms=latency,
+                error_code="INVALID_RESPONSE", error_text="response is not JSON",
+            )
+        choices = body.get("choices") or []
+        message = (choices[0] or {}).get("message") if choices else {}
+        text = str((message or {}).get("content") or "").strip()
+        if not text:
+            return AssistantReply(
+                ok=False, model=model, latency_ms=latency,
+                error_code="EMPTY_REPLY", error_text="the model returned no text",
+            )
+        usage = body.get("usage") or {}
+        return AssistantReply(
+            ok=True, text=text[:4000],
+            model=str(body.get("model") or model),
+            latency_ms=latency,
+            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+            completion_tokens=int(usage.get("completion_tokens") or 0),
+        )
+
+    async def answer(self, question: str,
+                     history: Iterable[dict[str, str]] = ()) -> AssistantReply:
+        """A customer question with the system prompt and a short context."""
+        settings = self.settings.public()
+        messages: list[dict[str, str]] = [
+            {
+                "role": "system",
+                "content": str(settings.get("system_prompt") or DEFAULT_SYSTEM_PROMPT),
+            }
+        ]
+        for item in list(history)[-3:]:
+            role = str(item.get("role") or "")
+            content = str(item.get("content") or "").strip()
+            if role in {"user", "assistant"} and content:
+                messages.append({"role": role, "content": content[:2000]})
+        messages.append({"role": "user", "content": str(question or "").strip()[:2000]})
+        return await self.complete(messages)
+
+    async def test_connection(self) -> AssistantReply:
+        """Tiny round-trip used by the [🧪 تست اتصال] button."""
+        return await self.complete(
+            [
+                {"role": "system", "content": "پاسخ‌هایت حداکثر یک کلمه است."},
+                {"role": "user", "content": self.test_prompt},
+            ],
+            max_tokens=24,
+            temperature=0.0,
+        )
+
+
+def _status_code(status: int) -> str:
+    if status == 401:
+        return "INVALID_API_KEY"
+    if status == 403:
+        return "FORBIDDEN"
+    if status == 429:
+        return "RATE_LIMITED"
+    if status == 404:
+        return "ENDPOINT_NOT_FOUND"
+    if 500 <= status <= 599:
+        return "UPSTREAM_ERROR"
+    return f"API_ERROR_{status}"
+
+
+def _safe_error_text(response: httpx.Response) -> str:
+    """Short, redacted error text for the panel (never the sent key)."""
+    try:
+        body = response.text
+    except Exception:  # noqa: BLE001 - body may be unreadable
+        return f"HTTP {response.status_code}"
+    try:
+        parsed = json.loads(body or "{}")
+        message = str((parsed.get("error") or {}).get("message") or "")
+    except (TypeError, ValueError):
+        message = body
+    message = " ".join(message.split())[:300]
+    return f"HTTP {response.status_code}: {message}" if message else f"HTTP {response.status_code}"
+
+
+__all__ = [
+    "AiAssistantClient",
+    "AiAssistantSettings",
+    "AiSettingsError",
+    "AssistantReply",
+    "DEFAULT_BASE_URL",
+    "DEFAULT_MODEL",
+    "DEFAULT_SYSTEM_PROMPT",
+    "MASK",
+    "MAX_TIMEOUT_SECONDS",
+    "SETTINGS_KEY",
+    "SUPPORT_HANDLE",
+    "SUPPORT_URL",
+]
