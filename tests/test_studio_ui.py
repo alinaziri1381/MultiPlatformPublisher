@@ -482,6 +482,9 @@ def test_run_action_reports_success_and_refreshes(qapp, monkeypatch):
     ctx.run_action("تست", lambda: {"ok": True})
     assert _pump(qapp, lambda: any(item[2] == "ok" for item in messages))
     assert messages[-1][2] == "ok"
+    # The worker notifies before it refreshes, so wait for the refresh instead of
+    # assuming it already happened (the two are a few instructions apart).
+    assert _pump(qapp, lambda: bool(refreshes)), "run_action did not refresh"
     assert refreshes
 
 
@@ -500,6 +503,46 @@ def test_run_action_reports_failure_without_raising(qapp, monkeypatch):
 
 
 # ------------------------------------------------------------------ entry form
+def test_settings_page_exposes_every_branding_field(ctx):
+    page = SettingsPage(ctx)
+    page.apply(_snapshot())
+    assert set(page.brand_fields) == {
+        "app_title", "brand_name", "brand_tagline", "support_contact", "logo_path"
+    }
+    assert set(page.section_fields) == set(PAGE_TYPES)
+    page.brand_fields["brand_name"].setText("برند من")
+    page.section_fields["bots"].setText("ربات‌های من")
+    payload = page._branding_payload()
+    assert payload["brand_name"] == "برند من"
+    assert payload["section_labels"] == {"bots": "ربات‌های من"}
+    # The one-time Telegram app pair is editable in the same page.
+    assert page.cred_api_hash.echoMode().name == "Password"
+    page.cred_api_id.setText("12345")
+    assert page.cred_api_id.text() == "12345"
+
+
+def test_window_applies_owner_branding(qapp):
+    stub = _StubContext()
+    window = MainWindow(stub)
+    try:
+        snapshot = _snapshot()
+        snapshot["console"]["preferences"] = {
+            "brand_name": "شبکهٔ من",
+            "brand_tagline": "شعار تازه",
+            "app_title": "مرکز فرمان من",
+            "section_labels": {"bots": "ربات‌ها"},
+        }
+        window._on_data(snapshot)
+        assert "شبکهٔ من" in window.windowTitle()
+        assert window._brand.text() == "شبکهٔ من"
+        assert window._brand_sub.text() == "شعار تازه"
+        assert window._buttons["bots"].text() == "ربات‌ها"
+        assert window._buttons["overview"].text() == "داشبورد"
+    finally:
+        window._quitting = True
+        window.close()
+
+
 def test_credential_form_masks_the_secret(qapp):
     dialog = _TextDialog(None, "ثبت کلید API", "کلید را وارد کنید", password=True)
     dialog.field.setText("  sk-test  ")

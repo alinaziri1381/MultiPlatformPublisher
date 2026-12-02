@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import gc
+import sys
+
 import pytest
 
 from mpp.app import App
@@ -108,12 +111,36 @@ def make_delivery(app, source_id: int, text: str = "سلام", media=None,
     return claimed
 
 
-def pytest_collection_modifyitems(session, config, items):
-    """Run the Qt (Studio) tests before the Tk desktop tests.
+@pytest.fixture(scope="session", autouse=True)
+def _shutdown_qt_before_exit():
+    """Tear Qt down while the interpreter is still healthy.
 
-    Tk and Qt both load a GUI toolkit into the same process; when Tk is loaded
-    first, Windows tears the two DLLs down in an order that segfaults during
-    interpreter exit, after every test has already passed. Loading Qt first
-    keeps the whole suite in one process with a clean exit status.
+    With the Qt (Studio) and Tk (desktop) suites in one process, pytest ended
+    in an access violation *after* every test had passed (exit code 139). The
+    Windows crash log names ``Qt6Widgets.dll`` (0xc0000005) as the faulting
+    module: the QApplication and its widgets were being destroyed while Python
+    unloaded modules at interpreter exit. Qt 6.5+ provides
+    ``QCoreApplication.shutdown()`` for exactly this case; calling it here runs
+    that teardown in Qt's own order, at the end of the session, before Python
+    starts finalising. Toolkit import order is irrelevant to this crash, which
+    is why ordering test items never helped.
     """
-    items.sort(key=lambda item: 0 if "test_studio" in str(item.fspath) else 1)
+    yield
+    qt_widgets = sys.modules.get("PySide6.QtWidgets")
+    if qt_widgets is None:
+        return  # the Studio extra is not installed: nothing to shut down
+    application = qt_widgets.QApplication.instance()
+    if application is None:
+        return
+    for widget in application.topLevelWidgets():
+        try:
+            widget.close()
+            widget.deleteLater()
+        except RuntimeError:  # pragma: no cover - already deleted by its test
+            pass
+    application.processEvents()
+    shutdown = getattr(application, "shutdown", None)  # Qt >= 6.5 only
+    if shutdown is not None:
+        shutdown()
+    del application
+    gc.collect()
