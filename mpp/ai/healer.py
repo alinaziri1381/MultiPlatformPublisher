@@ -491,7 +491,7 @@ class HealerChat:
             if not reply.ok:
                 return {
                     "ok": False,
-                    "answer": f"{reply.error_code}: {reply.error_text}",
+                    "answer": self._failure_answer(reply),
                     "actions": actions,
                     "error_code": reply.error_code,
                 }
@@ -535,6 +535,42 @@ class HealerChat:
             "actions": actions,
             "model": model,
         }
+
+    @staticmethod
+    def _failure_answer(reply: Any) -> str:
+        """Owner-facing Persian text for a classified model failure."""
+        code = str(getattr(reply, "error_code", "") or "")
+        detail = str(getattr(reply, "error_text", "") or "").strip()[:160]
+        if code == "NETWORK_ERROR":
+            return (
+                "❌ مدل پاسخ نداد (شبکه/تایماوت). هر دو مسیر «تونل» و «مستقیم» "
+                "امتحان شد. اگر تونل روشن است در صفحهٔ «شبکه» یک بار «آزمون» و "
+                "«اتصال مجدد» را بزن؛ وگرنه دسترسی اینترنت سرور و درستی Base URL را "
+                f"بررسی کن.\nجزئیات: {detail}"
+            )
+        if code == "PROXY_UNAVAILABLE":
+            return (
+                "❌ مسیر تونل در دسترس نیست و ارسال مستقیم هم مجاز نیست (fail-closed). "
+                "در صفحهٔ «شبکه» پروفایل فعال را وصل کن یا در تنظیمات، حالت «الزامی» "
+                f"تونل را بردار.\nجزئیات: {detail}"
+            )
+        if code == "INVALID_API_KEY":
+            return "❌ کلید API نامعتبر است. در صفحهٔ «دستیار هوشمند» کلید را دوباره وارد کن."
+        if code == "FORBIDDEN":
+            return "❌ سرور درخواست را رد کرد (دسترسی کلید یا مدل). کلید و نام مدل را بررسی کن."
+        if code == "ENDPOINT_NOT_FOUND":
+            return (
+                "❌ آدرس Base URL درست نیست؛ باید با `/v1` تمام شود "
+                "(مثلاً https://api.openai.com/v1)."
+            )
+        if code == "RATE_LIMITED":
+            return (
+                "⏳ ظرفیت/سهمیهٔ سرویس مدل پر است (۴۲۹)؛ چند دقیقه بعد دوباره امتحان کن "
+                "یا حساب همان سرویس را شارژ/ارتقا بده."
+            )
+        if code == "UPSTREAM_ERROR":
+            return "❌ سرور مدل خطای داخلی داد؛ چند لحظه بعد دوباره امتحان کن."
+        return f"❌ مدل پاسخ نداد ({code or 'نامشخص'}): {detail}"
 
     @staticmethod
     def _guidance(message: str) -> dict[str, Any]:

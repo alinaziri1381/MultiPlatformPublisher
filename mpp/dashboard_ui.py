@@ -2141,13 +2141,22 @@ function initAiPanel(){
       if(msg) msg.textContent='در حال تست اتصال…';
       const r=await post('/api/console/ai-test',{});
       const res=r.result||{};
-      if(msg) msg.textContent=res.ok?('✅ اتصال سالم · مدل '+(res.model||'?')+' · '+(res.latency_ms||0)+'ms'):('❌ '+((res.error_code||'')+': '+(res.error_text||'ناموفق')));
+      if(msg) msg.textContent=res.ok?('✅ اتصال سالم · مدل '+(res.model||'?')+' · '+(res.latency_ms||0)+'ms'):('❌ '+aiErrorText(res));
       toast(res.ok?'اتصال هوش مصنوعی سالم است':'تست اتصال ناموفق',res.ok?'ok':'bad');
     });
   };
   const form=document.querySelector('form[data-form="ai-settings"]');
   if(form&&save) form.addEventListener('submit',function(ev){ev.preventDefault();save.click();});
   if(send) send.onclick=aiSendMessage;
+  function aiErrorText(res){
+    const code=res.error_code||'';
+    if(code==='NETWORK_ERROR') return 'مدل پاسخ نداد (شبکه/تایماوت)؛ تونل و مسیر مستقیم هر دو امتحان شدند. '+(res.error_text||'');
+    if(code==='PROXY_UNAVAILABLE') return 'مسیر تونل در دسترس نیست (fail-closed).';
+    if(code==='INVALID_API_KEY') return 'کلید API نامعتبر است.';
+    if(code==='ENDPOINT_NOT_FOUND') return 'Base URL باید با /v1 تمام شود.';
+    if(code==='RATE_LIMITED') return 'سهمیهٔ سرویس پر شده است؛ بعداً امتحان کن.';
+    return (code?code+': ':'')+(res.error_text||'ناموفق');
+  }
   if(clear) clear.onclick=function(){S.aiHistory=[];const log=document.getElementById('aiChatLog');if(log)log.innerHTML='';};
 }
 

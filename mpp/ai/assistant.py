@@ -50,7 +50,9 @@ DEFAULT_MODEL = "gpt-4o-mini"
 SUPPORT_HANDLE = "@Alinazirii"
 SUPPORT_URL = "https://t.me/Alinazirii"
 MASK = "••••••••"
-MAX_TIMEOUT_SECONDS = 15.0
+# Enough for a slow reasoning model; a blocked route still fails while the
+# owner watches, and the panel offers the tunnel/direct diagnosis.
+MAX_TIMEOUT_SECONDS = 60.0
 
 DEFAULT_SYSTEM_PROMPT = """تو «دستیار هوشمند سامانهٔ فورواردر و مدیریت محتوای علی نظیری» هستی.
 این سامانه محتوای کانال تلگرام مشتری را به‌صورت خودکار در گروه‌ها و کانال‌های تلگرام و همچنین استوری اینستاگرام و کانال روبیکا منتشر می‌کند؛ با صف ارسال، سهمیهٔ روزانه و گزارش تحویل برای هر مقصد.
@@ -470,18 +472,20 @@ class AiAssistantClient:
                 return ""
         return self.settings.proxy_url()
 
-    def _client(self) -> httpx.AsyncClient:
-        proxy = self.proxy_url()
+    def _client(self, proxy: str | None = None) -> httpx.AsyncClient:
+        route = self.proxy_url() if proxy is None else proxy
         options: dict[str, Any] = {}
         if self._transport is not None:
             options["transport"] = self._transport
-        elif proxy.lower().startswith(SOCKS_SCHEMES):
+        elif route.lower().startswith(SOCKS_SCHEMES):
             # No socksio here: the project's own SOCKS5 dialer is the backend.
-            options["transport"] = AsyncProxiedTransport(proxy)
-        elif proxy:
-            options["proxy"] = proxy
+            options["transport"] = AsyncProxiedTransport(route)
+        elif route:
+            options["proxy"] = route
         return httpx.AsyncClient(
-            timeout=httpx.Timeout(self.timeout),
+            # A dead tunnel must not hang the chat for the whole read budget:
+            # connecting is cheap to retry, reading a real answer is not.
+            timeout=httpx.Timeout(self.timeout, connect=min(15.0, self.timeout)),
             headers={"Accept": "application/json"},
             **options,
         )
@@ -535,36 +539,56 @@ class AiAssistantClient:
             payload["tools"] = list(tools)
             payload["tool_choice"] = tool_choice
         started = time.monotonic()
-        try:
-            async with self._client() as client:
-                response = await client.post(
-                    url, json=payload,
-                    headers={"Authorization": f"Bearer {key}"},
+        # A listener can be up while no traffic passes through it (dead core,
+        # expired config). Unless the owner demanded a fail-closed route, retry
+        # once directly rather than answering the panel with a bare timeout.
+        routes = [proxy]
+        if proxy and not self.settings.proxy_required():
+            routes.append("")
+        response: httpx.Response | None = None
+        failure: AssistantReply | None = None
+        for route in routes:
+            label = "tunnel" if route else "direct"
+            try:
+                async with self._client(route) as client:
+                    response = await client.post(
+                        url, json=payload,
+                        headers={"Authorization": f"Bearer {key}"},
+                    )
+                break
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.ReadError) as exc:
+                failure = AssistantReply(
+                    ok=False, model=model,
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                    error_code="NETWORK_ERROR",
+                    error_text=f"{type(exc).__name__}: {exc}".strip() + f" [{label}]",
                 )
-        except (httpx.TimeoutException, httpx.ConnectError, httpx.ReadError) as exc:
-            return AssistantReply(
-                ok=False, model=model,
-                latency_ms=int((time.monotonic() - started) * 1000),
-                error_code="NETWORK_ERROR", error_text=f"{type(exc).__name__}: {exc}",
-            )
-        except httpx.ProxyError as exc:
-            return AssistantReply(
-                ok=False, model=model,
-                latency_ms=int((time.monotonic() - started) * 1000),
-                error_code="PROXY_UNAVAILABLE", error_text=f"{type(exc).__name__}: {exc}",
-            )
-        except httpx.HTTPError as exc:
-            return AssistantReply(
-                ok=False, model=model,
-                latency_ms=int((time.monotonic() - started) * 1000),
-                error_code="NETWORK_ERROR", error_text=f"{type(exc).__name__}: {exc}",
-            )
-        except Exception as exc:  # noqa: BLE001 - never break the polling loop
-            log.warning("ai transport failed: %s", type(exc).__name__)
-            return AssistantReply(
-                ok=False, model=model,
-                latency_ms=int((time.monotonic() - started) * 1000),
-                error_code="NETWORK_ERROR", error_text=type(exc).__name__,
+            except httpx.ProxyError as exc:
+                failure = AssistantReply(
+                    ok=False, model=model,
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                    error_code="PROXY_UNAVAILABLE",
+                    error_text=f"{type(exc).__name__}: {exc}".strip() + f" [{label}]",
+                )
+            except httpx.HTTPError as exc:
+                failure = AssistantReply(
+                    ok=False, model=model,
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                    error_code="NETWORK_ERROR",
+                    error_text=f"{type(exc).__name__}: {exc}".strip() + f" [{label}]",
+                )
+            except Exception as exc:  # noqa: BLE001 - never break the polling loop
+                log.warning("ai transport failed: %s", type(exc).__name__)
+                # A programming error will not fix itself on the next route.
+                return AssistantReply(
+                    ok=False, model=model,
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                    error_code="NETWORK_ERROR", error_text=type(exc).__name__,
+                )
+        if response is None:
+            return failure or AssistantReply(
+                ok=False, model=model, error_code="NETWORK_ERROR",
+                error_text="no route was attempted",
             )
         latency = int((time.monotonic() - started) * 1000)
 
@@ -584,7 +608,7 @@ class AiAssistantClient:
         choices = body.get("choices") or []
         message = (choices[0] or {}).get("message") if choices else {}
         message = message or {}
-        text = str(message.get("content") or "").strip()
+        text = _strip_reasoning(str(message.get("content") or ""))
         raw_calls = message.get("tool_calls") or []
         calls: list[dict[str, Any]] = [
             call for call in raw_calls
@@ -654,6 +678,17 @@ class AiAssistantClient:
             max_tokens=24,
             temperature=0.0,
         )
+
+
+def _strip_reasoning(text: str) -> str:
+    """Drop a reasoning model's `` thinking`` trailer from the visible answer."""
+    value = str(text or "")
+    if "</think>" in value:
+        value = value.split("</think>")[-1]
+    stripped = value.lstrip()
+    if stripped.startswith("thinking"):
+        value = stripped[len("thinking"):]
+    return value.strip()
 
 
 def _status_code(status: int) -> str:

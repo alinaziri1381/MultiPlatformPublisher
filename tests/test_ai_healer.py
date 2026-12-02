@@ -276,7 +276,8 @@ def test_chat_reports_a_model_failure_without_raising():
                                        error_text="slow down")])
     reply = HealerChat(app).ask("کمک")
     assert reply["ok"] is False
-    assert "RATE_LIMITED" in reply["answer"]
+    assert reply["error_code"] == "RATE_LIMITED"
+    assert "سهمیه" in reply["answer"]
 
 
 # --------------------------------------------------------------- console api
@@ -322,6 +323,101 @@ def test_client_parses_tool_calls_from_the_provider():
     assert reply.ok is True
     assert reply.tool_calls[0]["function"]["name"] == "health_snapshot"
     assert reply.as_dict()["tools"] == ["health_snapshot"]
+
+
+class ProxySettings:
+    """Settings whose model route is a local tunnel listener."""
+
+    def __init__(self, required: bool = False) -> None:
+        self.required = required
+
+    def public(self):
+        return {"model_name": "m", "base_url": "https://x/v1"}
+
+    def api_key(self):
+        return "sk-local-key-value"
+
+    def proxy_url(self):
+        return "socks5://127.0.0.1:10808"
+
+    def proxy_required(self):
+        return self.required
+
+
+def _ok_handler(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(
+        200, json={"model": "m", "choices": [{"message": {"content": "سالم"}}]}
+    )
+
+
+def test_dead_tunnel_falls_back_to_a_direct_call(monkeypatch):
+    import mpp.ai.assistant as assistant_module
+
+    monkeypatch.setattr(
+        assistant_module, "proxy_status",
+        lambda url, probe=False: SimpleNamespace(reachable=True, listener=url),
+    )
+    monkeypatch.setattr(
+        HealToolbox, "__doc__", HealToolbox.__doc__, raising=False
+    )
+    calls: list[str] = []
+
+    def fake_client(self, proxy=None):
+        calls.append(proxy or "")
+        if proxy:
+            raise httpx.ReadTimeout("tunnel timed out")
+        return httpx.AsyncClient(transport=httpx.MockTransport(_ok_handler))
+
+    monkeypatch.setattr(AiAssistantClient, "_client", fake_client)
+    client = AiAssistantClient(ProxySettings())
+    reply = asyncio.run(client.complete([{"role": "user", "content": "x"}]))
+    assert reply.ok is True, reply.error_text
+    assert calls == ["socks5://127.0.0.1:10808", ""]
+
+
+def test_required_tunnel_never_falls_back(monkeypatch):
+    import mpp.ai.assistant as assistant_module
+
+    monkeypatch.setattr(
+        assistant_module, "proxy_status",
+        lambda url, probe=False: SimpleNamespace(reachable=True, listener=url),
+    )
+    calls: list[str] = []
+
+    def fake_client(self, proxy=None):
+        calls.append(proxy or "")
+        raise httpx.ReadTimeout("tunnel timed out")
+
+    monkeypatch.setattr(AiAssistantClient, "_client", fake_client)
+    client = AiAssistantClient(ProxySettings(required=True))
+    reply = asyncio.run(client.complete([{"role": "user", "content": "x"}]))
+    assert reply.ok is False
+    assert reply.error_code == "NETWORK_ERROR"
+    assert calls == ["socks5://127.0.0.1:10808"]
+
+
+def test_chat_turns_a_timeout_into_persian_guidance():
+    app = _app(
+        replies=[
+            AssistantReply(
+                ok=False, error_code="NETWORK_ERROR",
+                error_text="ReadTimeout:  [tunnel]",
+            )
+        ]
+    )
+    reply = HealerChat(app).ask("سلام")
+    assert reply["ok"] is False
+    assert "مدل پاسخ نداد" in reply["answer"]
+    assert "تونل" in reply["answer"]
+    assert reply["error_code"] == "NETWORK_ERROR"
+
+
+def test_reasoning_tokens_never_reach_the_user():
+    from mpp.ai.assistant import _strip_reasoning
+
+    assert _strip_reasoning(" thinkingscratch</think>سلام") == "سلام"
+    assert _strip_reasoning(" thinkingscratch only") == "scratch only"
+    assert _strip_reasoning("پاسخ نهایی") == "پاسخ نهایی"
 
 
 def test_client_still_returns_plain_text_when_tools_are_ignored():
