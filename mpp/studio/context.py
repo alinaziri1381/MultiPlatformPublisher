@@ -22,6 +22,7 @@ class StudioContext(QObject):
     data_ready = Signal(dict)
     busy_changed = Signal(bool)
     notify = Signal(str, str, str)  # title, message, kind (ok|warn|bad|info)
+    chat_ready = Signal(dict)  # the diagnostic assistant's reply
 
     def __init__(self, app: Any) -> None:
         super().__init__()
@@ -100,6 +101,32 @@ class StudioContext(QObject):
                 self.refresh()
 
         threading.Thread(target=worker, name="studio-action", daemon=True).start()
+
+    # ------------------------------------------------------- healer chat
+    def ask_healer(self, question: str, history: list[dict[str, str]] | None = None) -> None:
+        """Ask the self-healing assistant without blocking the window."""
+        self.busy_changed.emit(True)
+
+        def worker() -> None:
+            try:
+                from ..ai.healer import HealerChat
+
+                reply = HealerChat(self.app).ask(question, history or [])
+            except Exception as exc:  # noqa: BLE001 - panel must survive
+                log.warning("healer chat failed: %s", type(exc).__name__)
+                reply = {
+                    "ok": False,
+                    "answer": f"خطای داخلی دستیار عیب‌یاب: {type(exc).__name__}",
+                    "actions": [],
+                }
+            reply = dict(reply)
+            reply["question"] = question
+            self.chat_ready.emit(reply)
+            self.busy_changed.emit(False)
+            # A repair changes state; refresh so the pages show the result.
+            self.refresh()
+
+        threading.Thread(target=worker, name="studio-healer", daemon=True).start()
 
     def test_ai(self) -> None:
         def call() -> Any:

@@ -596,6 +596,9 @@ def _console_payload(app: App) -> dict[str, Any]:
     sections["status"] = read("status", lambda: app.status(), {})
     sections["tunnel"] = read("tunnel", lambda: _cached_tunnel_summary(app), {})
     sections["metrics"] = read("metrics", lambda: app.metrics.snapshot(24), {})
+    sections["ai_assistant"] = read(
+        "ai_assistant", lambda: app.ai_assistant.public(), {}
+    )
 
     def destinations() -> tuple[list[dict[str, Any]], dict[str, int]]:
         return _destination_rows(app)
@@ -1357,6 +1360,29 @@ class DashboardServer:
                         result = app.tunnel_profiles.disconnect()
                     elif action == "tunnel-test":
                         result = app.tunnel_profiles.test_active()
+                    elif action == "ai-save":
+                        ai = app.ai_assistant
+                        if str(data.get("api_key") or "").strip():
+                            ai.set_api_key(str(data["api_key"]).strip(), actor=actor)
+                        if str(data.get("base_url") or "").strip():
+                            ai.set_base_url(str(data["base_url"]).strip(), actor=actor)
+                        if str(data.get("model_name") or "").strip():
+                            ai.set_model(str(data["model_name"]).strip(), actor=actor)
+                        result = ai.public()
+                    elif action == "ai-test":
+                        result = asyncio.run(app.ai.test_connection()).as_dict()
+                    elif action == "ai-chat":
+                        from .ai.healer import HealerChat
+
+                        result = HealerChat(app).ask(
+                            str(data.get("message") or ""),
+                            [
+                                {"role": str(item.get("role") or ""),
+                                 "content": str(item.get("content") or "")}
+                                for item in (data.get("history") or [])
+                                if isinstance(item, dict)
+                            ][-6:],
+                        )
                     elif action == "moderation-rule":
                         result = app.moderation.toggle_rule(
                             int(data["rule_id"]), bool(data.get("enabled", True))

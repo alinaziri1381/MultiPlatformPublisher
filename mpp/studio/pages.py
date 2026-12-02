@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from collections.abc import Sequence
 from typing import Any
 
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -471,14 +473,28 @@ class AiPage(BasePage):
             settings_card.add(row)
         settings_card.add(widgets.divider())
 
+        # The three owner-facing fields: any OpenAI-compatible endpoint works.
+        self.field_base = QLineEdit()
+        self.field_base.setPlaceholderText("https://api.openai.com/v1")
+        self.field_key = QLineEdit()
+        self.field_key.setEchoMode(QLineEdit.Password)
+        self.field_key.setPlaceholderText("برای تغییر کلید، مقدار تازه را وارد کنید")
+        self.field_model = QLineEdit()
+        self.field_model.setPlaceholderText("gpt-4o-mini")
+        for title, field in (
+            ("Base URL", self.field_base),
+            ("API Key (رمزنگاری‌شده ذخیره می‌شود)", self.field_key),
+            ("نام مدل", self.field_model),
+        ):
+            settings_card.add(widgets.label(title, "MutedSmall"))
+            settings_card.add(field)
+
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         self.btn_toggle = _button("تغییر وضعیت", self._toggle, kind="PrimaryButton")
         buttons.addWidget(self.btn_toggle)
-        buttons.addWidget(_button("ثبت کلید API", self._set_key, kind="NavMini"))
-        buttons.addWidget(_button("تغییر مدل", self._set_model, kind="NavMini"))
-        buttons.addWidget(_button("تغییر Base URL", self._set_base, kind="NavMini"))
-        buttons.addWidget(_button("تست اتصال", self.ctx.test_ai, kind="SuccessButton"))
+        buttons.addWidget(_button("ذخیره تنظیمات", self._save_settings, kind="SuccessButton"))
+        buttons.addWidget(_button("تست اتصال هوش مصنوعی", self.ctx.test_ai, kind="NavMini"))
         buttons.addStretch(1)
         settings_card.add_layout(buttons)
 
@@ -520,39 +536,23 @@ class AiPage(BasePage):
             lambda: self.ctx.app.ai_assistant.set_enabled(not enabled),
         )
 
-    def _set_key(self) -> None:
-        value = _ask_text(
-            self, "ثبت کلید API",
-            "کلید API را وارد کنید (رمزنگاری‌شده با AES-GCM ذخیره می‌شود):",
-            password=True,
-        )
-        if not value:
-            return
-        self.ctx.run_action(
-            "کلید API", lambda: self.ctx.app.ai_assistant.set_api_key(value)
-        )
+    def _save_settings(self) -> None:
+        base = self.field_base.text().strip()
+        model = self.field_model.text().strip()
+        key = self.field_key.text().strip()
 
-    def _set_model(self) -> None:
-        value = _ask_text(
-            self, "نام مدل", "نام مدل (مثلاً gpt-4o-mini):",
-            value=str(self._ai.get("model_name") or ""),
-        )
-        if not value:
-            return
-        self.ctx.run_action(
-            "نام مدل", lambda: self.ctx.app.ai_assistant.set_model(value)
-        )
+        def write() -> dict[str, Any]:
+            ai = self.ctx.app.ai_assistant
+            if key:
+                ai.set_api_key(key)
+            if base:
+                ai.set_base_url(base)
+            if model:
+                ai.set_model(model)
+            return ai.public()
 
-    def _set_base(self) -> None:
-        value = _ask_text(
-            self, "Base URL", "آدرس پایهٔ OpenAI-compatible:",
-            value=str(self._ai.get("base_url") or ""),
-        )
-        if not value:
-            return
-        self.ctx.run_action(
-            "Base URL", lambda: self.ctx.app.ai_assistant.set_base_url(value)
-        )
+        self.ctx.run_action("تنظیمات هوش مصنوعی", write)
+        self.field_key.clear()
 
     def _save_prompt(self) -> None:
         value = self.prompt.toPlainText().strip()
@@ -587,6 +587,14 @@ class AiPage(BasePage):
             f"کاربر {fa_int(limits.get('user', 0))} · "
             f"چت {fa_int(limits.get('chat', 0))} · "
             f"توکن {fa_int(limits.get('tokens', 0))}"
+        )
+        if not self.field_base.hasFocus():
+            self.field_base.setText(str(ai.get("base_url") or ""))
+        if not self.field_model.hasFocus():
+            self.field_model.setText(str(ai.get("model_name") or ""))
+        self.field_key.setPlaceholderText(
+            f"ثبت‌شده ({ai.get('api_key_masked', '••••')}) — برای تغییر وارد کنید"
+            if ai.get("api_key_present") else "کلید API ثبت نشده است"
         )
         prompt = str(ai.get("system_prompt") or "")
         # Do not overwrite text while the owner is typing in the editor.
@@ -634,6 +642,138 @@ class AiPage(BasePage):
         self.hint.setVisible(True)
 
 
+# ---------------------------------------------------------------------- healer
+class HealerChatPage(BasePage):
+    title = "چت عیب‌یاب و تعمیرکار"
+    subtitle = "مشکل را فارسی بگو؛ دستیار وضعیت را می‌خواند، علت را می‌گوید و در صورت نیاز خودش تعمیر می‌کند"
+
+    def __init__(self, ctx: StudioContext) -> None:
+        super().__init__(ctx)
+        self.history: list[dict[str, str]] = []
+        self._pending = ""
+
+        card = Card("گفت‌وگو با دستیار", "بدون ارسال کلید، توکن یا متن کانفیگ")
+        self.transcript = QTextBrowser()
+        self.transcript.setMinimumHeight(360)
+        self.transcript.setOpenExternalLinks(False)
+        self.transcript.setStyleSheet(
+            f"background: {theme.SURFACE_ALT}; border: 1px solid {theme.BORDER};"
+            "border-radius: 10px; padding: 10px; font-size: 12.5px;"
+        )
+        card.add(self.transcript)
+
+        suggestions = QHBoxLayout()
+        suggestions.setSpacing(6)
+        for text in (
+            "چرا ارسال‌ها متوقف شده؟",
+            "خطای تونل/SSL را رفع کن",
+            "صف گیرکرده را آزاد کن",
+            "بازبینی موارد پارک‌شده",
+        ):
+            suggestions.addWidget(_button(text, lambda _=False, t=text: self._fill(t),
+                                          kind="NavMini"))
+        suggestions.addStretch(1)
+        card.add_layout(suggestions)
+
+        self.input = QPlainTextEdit()
+        self.input.setFixedHeight(86)
+        self.input.setPlaceholderText("مشکل را بنویسید یا از پیشنهادهای بالا انتخاب کنید…")
+        card.add(self.input)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.send_button = _button("ارسال به دستیار", self._send, kind="PrimaryButton")
+        actions.addWidget(self.send_button)
+        self.clear_button = _button("پاک کردن گفت‌وگو", self._clear, kind="NavMini")
+        actions.addWidget(self.clear_button)
+        self.state = widgets.label("آماده", "MutedSmall")
+        actions.addWidget(self.state)
+        actions.addStretch(1)
+        card.add_layout(actions)
+        self.body.addWidget(card, 1)
+
+        note = widgets.label(
+            "هر اقدام تعمیری به‌صورت خودکار در «دفتر رویدادها» (audit) ثبت می‌شود؛ "
+            "پاک‌سازی داده فقط با درخواست صریح شما و به‌صورت apply اجرا می‌شود.",
+            "MutedSmall",
+        )
+        note.setWordWrap(True)
+        self.body.addWidget(note)
+
+        self.ctx.chat_ready.connect(self._on_reply)
+        self._render()
+
+    # ------------------------------------------------------------------ chat
+    def _fill(self, text: str) -> None:
+        self.input.setPlainText(text)
+        self.input.setFocus()
+
+    def _send(self) -> None:
+        text = self.input.toPlainText().strip()
+        if not text:
+            return
+        self._pending = text
+        self.history.append({"role": "user", "content": text})
+        self.input.clear()
+        self.send_button.setEnabled(False)
+        self.state.setText("در حال خواندن وضعیت و تحلیل…")
+        self._render()
+        self.ctx.ask_healer(text, self.history[:-1])
+
+    def _clear(self) -> None:
+        self.history.clear()
+        self._pending = ""
+        self.state.setText("آماده")
+        self._render()
+
+    def _on_reply(self, reply: dict[str, Any]) -> None:
+        answer = str(reply.get("answer") or "")
+        actions = reply.get("actions") or []
+        self.history.append({"role": "assistant", "content": answer})
+        self._pending = ""
+        self.send_button.setEnabled(True)
+        self.state.setText("آماده" if reply.get("ok") else "نیازمند بررسی")
+        self._actions = actions
+        self._render(actions)
+        self.ctx.refresh()
+
+    # --------------------------------------------------------------- render
+    def _render(self, actions: Sequence[dict[str, Any]] = ()) -> None:
+        rows: list[str] = []
+        for item in self.history:
+            role = item.get("role")
+            body = html.escape(str(item.get("content") or "")).replace("\n", "<br>")
+            if role == "user":
+                rows.append(
+                    f'<div style="margin:8px 0;padding:9px 12px;border-radius:10px;'
+                    f'background:{theme.PRIMARY_LIGHT};color:{theme.PRIMARY};">'
+                    f'<b>شما:</b><br>{body}</div>'
+                )
+            else:
+                rows.append(
+                    f'<div style="margin:8px 0;padding:9px 12px;border-radius:10px;'
+                    f'background:{theme.SURFACE};border:1px solid {theme.BORDER};">'
+                    f'<b>دستیار:</b><br>{body}</div>'
+                )
+        for action in actions:
+            color = theme.SUCCESS_TEXT if action.get("ok") else theme.DANGER_TEXT
+            rows.append(
+                f'<div style="margin:4px 0;padding:6px 10px;border-radius:8px;'
+                f'background:{theme.SURFACE_ALT};color:{color};font-size:11.5px;">'
+                f'⚙ {html.escape(str(action.get("summary") or ""))}</div>'
+            )
+        if self._pending:
+            rows.append(
+                f'<div style="color:{theme.MUTED};margin:6px 0;">در حال تحلیل…</div>'
+            )
+        if not rows:
+            rows.append(
+                f'<div style="color:{theme.MUTED};">مشکل را بنویسید؛ مثلاً «چرا ارسال‌ها '
+                "متوقف شده؟» یا «خطای تونل را برطرف کن».</div>"
+            )
+        self.transcript.setHtml("".join(rows))
+
+
 # --------------------------------------------------------------------- network
 class NetworkPage(BasePage):
     title = "شبکه و تونل"
@@ -659,8 +799,9 @@ class NetworkPage(BasePage):
         buttons.setSpacing(8)
         buttons.addWidget(_button("اتصال تونل", self._connect, kind="PrimaryButton"))
         buttons.addWidget(_button("قطع اتصال", self._disconnect, kind="DangerButton"))
+        buttons.addWidget(_button("تست سلامت مسیر", self._probe, kind="NavMini"))
         buttons.addWidget(
-            _button("تست سلامت مسیر", self._probe, kind="NavMini")
+            _button("افزودن کانفیگ (vless/vmess)", self._import_config, kind="NavMini")
         )
         buttons.addStretch(1)
         card.add_layout(buttons)
@@ -679,6 +820,22 @@ class NetworkPage(BasePage):
 
     def _disconnect(self) -> None:
         self.ctx.run_action("قطع تونل", lambda: self.ctx.app.tunnel_profiles.disconnect())
+
+    def _import_config(self) -> None:
+        text = _ask_multiline(
+            self,
+            "افزودن کانفیگ تونل",
+            "متن کامل کانفیگ را بچسبانید (vless:// یا vmess:// یا trojan://…):",
+        )
+        if not text:
+            return
+
+        def work() -> dict[str, Any]:
+            imported = self.ctx.app.tunnel_profiles.import_many(text, actor="studio")
+            result = self.ctx.app.tunnel_profiles.connect_active()
+            return {"imported": imported, "connect": result}
+
+        self.ctx.run_action("افزودن کانفیگ تونل", work)
 
     def _probe(self) -> None:
         self.ctx.run_action(
@@ -915,6 +1072,39 @@ class SettingsPage(BasePage):
 
 
 # ------------------------------------------------------------------------ misc
+class _MultilineDialog(QDialog):
+    def __init__(self, parent: QWidget, title: str, prompt: str) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setLayoutDirection(Qt.RightToLeft)
+        self.setMinimumSize(560, 320)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(10)
+        layout.addWidget(widgets.label(prompt, "Muted", wrap=True))
+        self.editor = QPlainTextEdit()
+        self.editor.setMinimumHeight(180)
+        self.editor.setPlaceholderText("vless://…")
+        layout.addWidget(self.editor)
+        buttons = QDialogButtonBox()
+        ok = buttons.addButton("افزودن و اتصال", QDialogButtonBox.AcceptRole)
+        ok.setObjectName("PrimaryButton")
+        buttons.addButton("انصراف", QDialogButtonBox.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def value(self) -> str:
+        return self.editor.toPlainText().strip()
+
+
+def _ask_multiline(parent: QWidget, title: str, prompt: str) -> str:
+    dialog = _MultilineDialog(parent, title, prompt)
+    if dialog.exec() == QDialog.Accepted:
+        return dialog.value()
+    return ""
+
+
 class _TextDialog(QDialog):
     def __init__(self, parent: QWidget, title: str, prompt: str,
                  value: str = "", *, password: bool = False) -> None:

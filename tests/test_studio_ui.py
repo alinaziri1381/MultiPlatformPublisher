@@ -26,6 +26,7 @@ from mpp.studio.context import StudioContext  # noqa: E402
 from mpp.studio.pages import (  # noqa: E402
     AiPage,
     CustomersPage,
+    HealerChatPage,
     LogsPage,
     NetworkPage,
     OverviewPage,
@@ -265,6 +266,8 @@ def test_icon_set_renders_and_unknown_names_are_empty(qapp):
 # ----------------------------------------------------------------------- pages
 @pytest.mark.parametrize("key", sorted(PAGE_TYPES))
 def test_every_page_accepts_a_full_snapshot(ctx, key):
+    # Seven service pages plus the diagnostic chat page.
+    assert "healer" in PAGE_TYPES
     page = PAGE_TYPES[key](ctx)
     page.apply(_snapshot())
     assert page is not None
@@ -305,6 +308,43 @@ def test_ai_page_renders_settings_and_usage(ctx):
     assert page.stat_requests.value.text() == "۳"
     assert page.kv_limits.value.text() == "کاربر ۴۰ · چت ۶۰ · توکن ۴۰,۰۰۰"
     assert page.prompt.toPlainText() == "شما دستیار پشتیبانی هستید."
+
+
+def test_ai_page_exposes_base_key_and_model_fields(ctx):
+    page = AiPage(ctx)
+    page.apply(_snapshot())
+    assert page.field_base.text() == "https://api.openai.com/v1"
+    assert page.field_model.text() == "gpt-4o-mini"
+    assert page.field_key.echoMode().name == "Password"
+    assert "ثبت نشده" in page.field_key.placeholderText()
+
+
+def test_healer_chat_page_sends_and_renders_the_answer(qapp):
+    stub = _StubContext()
+    page = HealerChatPage(stub)
+    page.input.setPlainText("چرا ارسال‌ها متوقف شده؟")
+    page._send()
+    assert stub.asked and stub.asked[0][0] == "چرا ارسال‌ها متوقف شده؟"
+    stub.chat_ready.emit(
+        {
+            "ok": True,
+            "answer": "صف خالی است؛ تونل را بررسی کنید.",
+            "actions": [
+                {"name": "health_snapshot", "ok": True,
+                 "summary": "وضعیت تازه خوانده شد"}
+            ],
+        }
+    )
+    shown = page.transcript.toPlainText()
+    assert "صف خالی است" in shown
+    assert "وضعیت تازه خوانده شد" in shown
+    assert page.send_button.isEnabled()
+
+
+def test_network_page_offers_pasting_a_config(ctx):
+    page = NetworkPage(ctx)
+    page.apply(_snapshot())
+    assert hasattr(page, "_import_config")
 
 
 def test_ai_page_explains_missing_key_and_down_tunnel(ctx):
@@ -357,6 +397,7 @@ class _StubContext(QObject):
     data_ready = Signal(dict)
     busy_changed = Signal(bool)
     notify = Signal(str, str, str)
+    chat_ready = Signal(dict)
 
     def __init__(self) -> None:
         super().__init__()
@@ -364,6 +405,10 @@ class _StubContext(QObject):
         self.refreshes = 0
         self.navigate = None
         self.test_ai = lambda: None
+        self.asked: list[tuple] = []
+
+    def ask_healer(self, question, history=None) -> None:
+        self.asked.append((question, list(history or [])))
 
     def refresh(self) -> None:
         self.refreshes += 1

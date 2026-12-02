@@ -175,6 +175,8 @@ class AssistantReply:
     error_text: str = ""
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    # OpenAI-style function calls the caller may execute (diagnostic assistant).
+    tool_calls: tuple[dict[str, Any], ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -184,6 +186,8 @@ class AssistantReply:
             "latency_ms": self.latency_ms,
             "error_code": self.error_code,
             "error_text": self.error_text,
+            "tools": [str((item.get("function") or {}).get("name") or "")
+                      for item in self.tool_calls],
         }
 
 
@@ -498,8 +502,10 @@ class AiAssistantClient:
             ),
         )
 
-    async def complete(self, messages: Iterable[dict[str, str]], *,
-                       max_tokens: int = 700, temperature: float = 0.4) -> AssistantReply:
+    async def complete(self, messages: Iterable[dict[str, Any]], *,
+                       max_tokens: int = 700, temperature: float = 0.4,
+                       tools: Iterable[dict[str, Any]] | None = None,
+                       tool_choice: str = "auto") -> AssistantReply:
         """One chat completion. Every failure is a classified ``AssistantReply``."""
         settings = self.settings.public()
         key = self.settings.api_key()
@@ -515,7 +521,7 @@ class AiAssistantClient:
         if blocked is not None:
             return blocked
         url = f"{base_url}/chat/completions"
-        payload = {
+        payload: dict[str, Any] = {
             "model": model,
             "messages": list(messages),
             "max_tokens": int(max_tokens),
@@ -523,6 +529,11 @@ class AiAssistantClient:
             # Deterministic enough for support answers, cheap for the owner.
             "stream": False,
         }
+        if tools:
+            # Function calling is optional: a provider that ignores it still
+            # answers with plain text, and the caller falls back to that.
+            payload["tools"] = list(tools)
+            payload["tool_choice"] = tool_choice
         started = time.monotonic()
         try:
             async with self._client() as client:
@@ -572,8 +583,14 @@ class AiAssistantClient:
             )
         choices = body.get("choices") or []
         message = (choices[0] or {}).get("message") if choices else {}
-        text = str((message or {}).get("content") or "").strip()
-        if not text:
+        message = message or {}
+        text = str(message.get("content") or "").strip()
+        raw_calls = message.get("tool_calls") or []
+        calls: list[dict[str, Any]] = [
+            call for call in raw_calls
+            if isinstance(call, dict) and isinstance(call.get("function"), dict)
+        ]
+        if not text and not calls:
             return AssistantReply(
                 ok=False, model=model, latency_ms=latency,
                 error_code="EMPTY_REPLY", error_text="the model returned no text",
@@ -585,6 +602,7 @@ class AiAssistantClient:
             latency_ms=latency,
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
+            tool_calls=tuple(calls[:8]),
         )
 
     async def answer(self, question: str,

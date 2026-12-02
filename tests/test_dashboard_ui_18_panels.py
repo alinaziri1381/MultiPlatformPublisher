@@ -1,4 +1,4 @@
-"""The rebuilt console: 20 panels, console wiring, XSS/secret safety, timing."""
+"""The rebuilt console: 22 panels, console wiring, XSS/secret safety, timing."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from mpp.database import Account, Destination
 PANES = {
     "overview", "subbots", "onboarding", "bots", "credentials", "tunnels", "sessions",
     "customers", "plans", "groups", "queue", "review", "moderation", "helpers",
-    "chains", "quota", "links", "gaps", "metrics", "audit", "routes",
+    "chains", "quota", "links", "gaps", "metrics", "audit", "routes", "ai",
 }
 
 CONSOLE_ACTIONS = {
@@ -31,7 +31,7 @@ CONSOLE_ACTIONS = {
     "onboarding-policy", "onboarding-telegram-id", "onboarding-consent",
     "onboarding-bot", "onboarding-revoke", "onboarding-reverify",
     "onboarding-check", "onboarding-destination", "onboarding-verify-all",
-    "sub-bot-start-all",
+    "sub-bot-start-all", "ai-save", "ai-test", "ai-chat",
 }
 
 
@@ -82,14 +82,14 @@ def _destination(app, suffix: str = "1") -> int:
 
 
 def test_every_panel_is_real_html_and_all_console_actions_are_wired():
-    assert len(PANES) == 21
+    assert len(PANES) == 22
     for pane in PANES:
         assert f'id="pane-{pane}"' in HTML, pane
         assert f'data-pane="{pane}"' in HTML, pane
-    # Exactly 20 sections, each with a real table, form or KPI grid.
+    # Exactly 22 sections, each with a real table, form or KPI grid.
     sections = re.findall(r'<section class="pane[^"]*" id="pane-([a-z]+)">(.*?)</section>',
                           HTML, flags=re.DOTALL)
-    assert len(sections) == 21
+    assert len(sections) == 22
     for name, body in sections:
         assert len(body) > 400, name
         assert ("<table" in body) or ("data-form" in body) or ("kpis" in body), name

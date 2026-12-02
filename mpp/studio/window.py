@@ -31,6 +31,7 @@ from .context import StudioContext
 from .pages import (
     AiPage,
     CustomersPage,
+    HealerChatPage,
     LogsPage,
     NetworkPage,
     OverviewPage,
@@ -45,6 +46,7 @@ NAV_ITEMS: list[tuple[str, str, str]] = [
     ("customers", "مشتریان و تعرفه", "users"),
     ("bots", "ربات‌ها", "bot"),
     ("ai", "دستیار هوشمند", "sparkles"),
+    ("healer", "چت عیب‌یاب", "activity"),
     ("network", "شبکه و تونل", "network"),
     ("logs", "رویدادها", "list"),
     ("settings", "تنظیمات", "gear"),
@@ -55,6 +57,7 @@ PAGE_TYPES = {
     "customers": CustomersPage,
     "bots": SubBotsPage,
     "ai": AiPage,
+    "healer": HealerChatPage,
     "network": NetworkPage,
     "logs": LogsPage,
     "settings": SettingsPage,

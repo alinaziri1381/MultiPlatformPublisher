@@ -177,6 +177,7 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
     </div>
     <nav class="nav" id="nav">
       <button data-pane="overview" class="active"><span>داشبورد فرماندهی</span><span class="n">01</span></button>
+      <button data-pane="ai"><span>دستیار عیب‌یاب</span><span class="n">AI</span></button>
       <button data-pane="bots"><span>ربات‌ها</span><span class="n">02</span></button>
       <button data-pane="credentials"><span>اعتبارنامه‌ها</span><span class="n">03</span></button>
       <button data-pane="tunnels"><span>تونل‌ها</span><span class="n">04</span></button>
@@ -704,6 +705,33 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
           </div>
         </div>
       </section>
+      <section class="pane" id="pane-ai">
+        <div class="pane-head"><div><h2>دستیار عیب‌یاب و تعمیرکار</h2><p>مشکل را فارسی بنویس؛ دستیار خلاصهٔ سلامت، خطاهای اخیر، تونل، سشن‌ها و صف را می‌خواند و در صورت نیاز خودش تعمیر می‌کند. هر اقدام در audit ثبت می‌شود و هیچ کلید/توکنی ارسال نمی‌شود.</p></div></div>
+        <div class="panel">
+          <div class="head"><b>تنظیمات هوش مصنوعی (OpenAI-Compatible)</b><span class="note" id="aiState">—</span></div>
+          <div class="body">
+            <form class="form" data-form="ai-settings">
+              <div class="field"><label>Base URL</label><input id="aiBase" placeholder="https://api.openai.com/v1"></div>
+              <div class="field"><label>API Key (رمزنگاری‌شده)</label><input id="aiKey" type="password" autocomplete="off" placeholder="برای تغییر وارد کنید"></div>
+              <div class="field"><label>نام مدل</label><input id="aiModel" placeholder="gpt-4o-mini"></div>
+              <button class="btn primary" type="button" id="aiSave">ذخیره تنظیمات</button>
+              <button class="btn" type="button" id="aiTest">تست اتصال هوش مصنوعی</button>
+            </form>
+            <div class="hint" id="aiMsg">—</div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="head"><b>چت عیب‌یاب</b><span class="note">مثال: «چرا ارسال‌ها متوقف شده؟» یا «خطای تونل را رفع کن»</span></div>
+          <div class="body">
+            <div id="aiChatLog" style="display:grid;gap:8px;max-height:420px;overflow:auto;padding:2px"></div>
+            <div class="form" style="margin-top:10px">
+              <div class="field" style="width:100%"><label>مشکل را بنویس</label><textarea id="aiMessage" rows="3" style="width:100%" placeholder="مثلاً چرا ارسال‌ها متوقف شده؟"></textarea></div>
+              <button class="btn primary" type="button" id="aiSend">ارسال به دستیار</button>
+              <button class="btn sm" type="button" id="aiClear">پاک کردن گفت‌وگو</button>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 </div>
@@ -793,7 +821,7 @@ async function guard(btn,fn){
 }
 
 const PANE_TITLES={
-  overview:'داشبورد فرماندهی',bots:'ربات‌ها',credentials:'اعتبارنامه‌ها',tunnels:'تونل‌ها',
+  overview:'داشبورد فرماندهی',ai:'دستیار عیب‌یاب و تعمیرکار',bots:'ربات‌ها',credentials:'اعتبارنامه‌ها',tunnels:'تونل‌ها',
   sessions:'سشن‌های تلگرام',customers:'مشتریان',plans:'پلن‌ها',groups:'گروه‌ها و مقاصد',
   queue:'صف و تحویل',review:'بازبینی',moderation:'مودریشن',helpers:'همکاران HELP',
   chains:'زنجیره تکرار',quota:'اعتبار و سهمیه',links:'لینک‌ها',gaps:'گسست‌ها',
@@ -866,6 +894,7 @@ function renderAll(){
   const d=S.data||{};
   renderChrome(d);
   renderOverview(d);
+  renderAi(d);
   renderBots(d);
   renderCredentials(d);
   renderTunnels(d);
@@ -2027,10 +2056,106 @@ document.addEventListener('input',function(e){
   });
 });
 
+S.aiHistory=[];
+function aiBubble(role,text,actions){
+  const log=document.getElementById('aiChatLog'); if(!log) return;
+  const wrap=document.createElement('div');
+  wrap.style.cssText='padding:10px 12px;border-radius:10px;font-size:12px;line-height:1.9;'+
+    (role==='user'?'background:rgba(59,130,246,.16);border:1px solid rgba(59,130,246,.4);'
+     :'background:rgba(12,23,39,.9);border:1px solid var(--line);');
+  const head=document.createElement('b');
+  head.textContent=role==='user'?'شما: ':'دستیار: ';
+  wrap.appendChild(head);
+  const body=document.createElement('span');
+  body.textContent=String(text||'');
+  wrap.appendChild(body);
+  rows(actions).forEach(function(a){
+    const line=document.createElement('div');
+    line.style.cssText='margin-top:6px;font-size:11px;color:'+(a.ok?'var(--ok)':'var(--bad)');
+    line.textContent='⚙ '+(a.summary||a.name||'');
+    wrap.appendChild(line);
+  });
+  log.appendChild(wrap);
+  log.scrollTop=log.scrollHeight;
+}
+function renderAi(d){
+  const ai=(d&&d.ai_assistant)||{};
+  const state=document.getElementById('aiState');
+  if(state){
+    state.textContent=(ai.enabled?'روشن':'خاموش')+' · کلید: '+
+      (ai.api_key_present?(ai.api_key_masked||'ثبت‌شده'):'ندارد')+' · مدل: '+(ai.model_name||'—');
+    state.className='note '+(ai.api_key_present?'ok':'warn');
+  }
+  const base=document.getElementById('aiBase');
+  if(base&&document.activeElement!==base) base.value=ai.base_url||'';
+  const model=document.getElementById('aiModel');
+  if(model&&document.activeElement!==model) model.value=ai.model_name||'';
+  const key=document.getElementById('aiKey');
+  if(key) key.placeholder=ai.api_key_present?('ثبت‌شده '+ai.api_key_masked+' — برای تغییر وارد کنید'):'کلید API ثبت نشده است';
+}
+async function aiSendMessage(){
+  const box=document.getElementById('aiMessage');
+  const text=box?String(box.value||'').trim():'';
+  if(!text){toast('مشکل را بنویس','warn');return;}
+  box.value='';
+  aiBubble('user',text);
+  const btn=document.getElementById('aiSend');
+  if(btn){btn.disabled=true;btn.textContent='در حال تحلیل…';}
+  try{
+    const r=await post('/api/console/ai-chat',{message:text,history:S.aiHistory.slice(-6)});
+    const res=r.result||{};
+    aiBubble('assistant',res.answer||'(بدون پاسخ)',res.actions||[]);
+    S.aiHistory.push({role:'user',content:text});
+    S.aiHistory.push({role:'assistant',content:String(res.answer||'')});
+    if(rows(res.actions).length) refresh();
+  }catch(err){
+    aiBubble('assistant','خطا: '+((err&&err.message)?err.message:String(err)));
+  }finally{
+    if(btn){btn.disabled=false;btn.textContent='ارسال به دستیار';}
+  }
+}
+function initAiPanel(){
+  const save=document.getElementById('aiSave');
+  const test=document.getElementById('aiTest');
+  const send=document.getElementById('aiSend');
+  const clear=document.getElementById('aiClear');
+  if(save) save.onclick=function(){
+    guard(save,async function(){
+      const data={
+        base_url:(document.getElementById('aiBase')||{}).value||'',
+        api_key:(document.getElementById('aiKey')||{}).value||'',
+        model_name:(document.getElementById('aiModel')||{}).value||''
+      };
+      const r=await post('/api/console/ai-save',data);
+      const ai=r.result||{};
+      const msg=document.getElementById('aiMsg');
+      if(msg) msg.textContent='ذخیره شد · مدل: '+(ai.model_name||'—')+' · کلید: '+(ai.api_key_present?'ثبت‌شده':'ندارد');
+      const key=document.getElementById('aiKey'); if(key) key.value='';
+      toast('تنظیمات هوش مصنوعی ذخیره شد','ok');
+      refresh();
+    });
+  };
+  if(test) test.onclick=function(){
+    guard(test,async function(){
+      const msg=document.getElementById('aiMsg');
+      if(msg) msg.textContent='در حال تست اتصال…';
+      const r=await post('/api/console/ai-test',{});
+      const res=r.result||{};
+      if(msg) msg.textContent=res.ok?('✅ اتصال سالم · مدل '+(res.model||'?')+' · '+(res.latency_ms||0)+'ms'):('❌ '+((res.error_code||'')+': '+(res.error_text||'ناموفق')));
+      toast(res.ok?'اتصال هوش مصنوعی سالم است':'تست اتصال ناموفق',res.ok?'ok':'bad');
+    });
+  };
+  const form=document.querySelector('form[data-form="ai-settings"]');
+  if(form&&save) form.addEventListener('submit',function(ev){ev.preventDefault();save.click();});
+  if(send) send.onclick=aiSendMessage;
+  if(clear) clear.onclick=function(){S.aiHistory=[];const log=document.getElementById('aiChatLog');if(log)log.innerHTML='';};
+}
+
 (function boot(){
   // Unique window-title marker: the desktop launcher uses it to focus the
   // already-open window instead of exiting silently, and to detect a close.
   document.title=document.title+' [MPP-App '+(location.port||'')+']';
+  initAiPanel();
   showPane((location.hash||'#overview').slice(1));
   refresh();
   setInterval(refresh,8000);
