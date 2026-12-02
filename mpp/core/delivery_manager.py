@@ -39,7 +39,8 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     },
     "published": set(),
     "failed": {"pending"},
-    "needs_manager_review": {"pending", "stopped", "published"},
+    "needs_manager_review": {"pending", "stopped", "published", "expired_in_review"},
+    "expired_in_review": set(),
     "stopped": {"pending"},
     "unknown_result": set(),
 }

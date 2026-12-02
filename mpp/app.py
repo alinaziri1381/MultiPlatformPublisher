@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 import uuid
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -118,6 +118,7 @@ STATUS_LABELS_FA: dict[str, str] = {
     "published": "ارسال موفق",
     "failed": "ناموفق",
     "needs_manager_review": "منتظر بررسی مدیر",
+    "expired_in_review": "منقضی‌شده در صف بررسی",
     "unknown_result": "نتیجهٔ نامشخص",
     "stopped": "متوقف‌شده",
 }
@@ -2612,14 +2613,21 @@ class App:
     )
 
     async def recheck_review_deliveries(self, *, limit: int = 500,
-                                         dry_run: bool = False) -> dict[str, Any]:
+                                         dry_run: bool = False,
+                                         max_age_hours: float = 24.0) -> dict[str, Any]:
         """Ask the platform again about parked membership/permission failures.
 
         Only temporary-in-nature verdicts are re-checked: a bot that was not a
         member may have been added since. One adapter call per destination (not
         per delivery), never for deleted sources, customer blocks, terminal
         errors or disabled destinations. Only ``permitted`` requeues.
+
+        A delivery older than ``max_age_hours`` is never requeued: adding the
+        bot later must not publish an old post. Stale rows move to the terminal
+        ``expired_in_review`` status (audited) instead.
         """
+        age_hours = max(0.0, float(max_age_hours))
+        cutoff = utcnow() - timedelta(hours=age_hours)
         with self.db.session() as session:
             rows = (
                 session.query(Delivery, Destination)
@@ -2634,7 +2642,21 @@ class App:
                 .all()
             )
             targets: dict[int, dict[str, Any]] = {}
+            stale: dict[int, dict[str, Any]] = {}
             for delivery, destination in rows:
+                if delivery.created_at is not None and delivery.created_at < cutoff:
+                    item = stale.setdefault(
+                        int(destination.id),
+                        {
+                            "destination_id": int(destination.id),
+                            "external_id": destination.external_id,
+                            "delivery_ids": [],
+                            "job_ids": set(),
+                        },
+                    )
+                    item["delivery_ids"].append(int(delivery.id))
+                    item["job_ids"].add(int(delivery.job_id))
+                    continue
                 item = targets.setdefault(
                     int(destination.id),
                     {
@@ -2652,6 +2674,11 @@ class App:
 
         report: dict[str, Any] = {
             "dry_run": bool(dry_run),
+            "max_age_hours": age_hours,
+            "cutoff": cutoff.isoformat(timespec="seconds"),
+            "review_rows": len(rows),
+            "eligible": sum(len(item["delivery_ids"]) for item in targets.values()),
+            "expired": 0,
             "destinations_checked": 0,
             "permitted": 0,
             "denied": 0,
@@ -2659,6 +2686,57 @@ class App:
             "requeued": 0,
             "details": [],
         }
+        affected_jobs: set[int] = set()
+        for item in stale.values():
+            expired = 0
+            if not dry_run:
+                with self.db.session() as session:
+                    updated = (
+                        session.query(Delivery)
+                        .filter(
+                            Delivery.id.in_(item["delivery_ids"]),
+                            Delivery.status == "needs_manager_review",
+                            Delivery.created_at < cutoff,
+                        )
+                        .update(
+                            {
+                                Delivery.status: "expired_in_review",
+                                Delivery.not_before: None,
+                                Delivery.updated_at: utcnow(),
+                            },
+                            synchronize_session=False,
+                        )
+                    )
+                    session.commit()
+                expired = int(updated or 0)
+                affected_jobs.update(item["job_ids"])
+                if expired:
+                    self.state.audit(
+                        "manager", "recheck_review_expired", "destination",
+                        item["destination_id"],
+                        {
+                            "deliveries": expired,
+                            "max_age_hours": age_hours,
+                            "cutoff": report["cutoff"],
+                            "reason": "stale_review",
+                        },
+                    )
+            else:
+                expired = len(item["delivery_ids"])
+            report["expired"] += expired
+            report["details"].append(
+                {
+                    "destination_id": item["destination_id"],
+                    "external_id": item["external_id"],
+                    "verdict": "stale",
+                    "deliveries": len(item["delivery_ids"]),
+                    "expired": expired,
+                    "requeued": 0,
+                }
+            )
+        for job_id in affected_jobs:
+            self.queue.finalize_job(job_id)
+
         for item in targets.values():
             adapter = self.delivery.adapter_for(
                 item["platform"], item["account_kind"], item["account_id"]

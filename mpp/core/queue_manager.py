@@ -47,6 +47,7 @@ TERMINAL_STATUSES = {
     "published",
     "failed",
     "needs_manager_review",
+    "expired_in_review",
     "stopped",
     "unknown_result",
 }

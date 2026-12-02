@@ -1857,14 +1857,23 @@ def cmd_recheck_review(args, config: AppConfig) -> int:
         report = asyncio.run(
             app.recheck_review_deliveries(
                 limit=int(getattr(args, "limit", 500)),
-                dry_run=not bool(getattr(args, "apply", False)),
+                dry_run=(
+                    not bool(getattr(args, "apply", False))
+                    or bool(getattr(args, "dry_run", False))
+                ),
+                max_age_hours=float(getattr(args, "max_age_hours", 24.0)),
             )
         )
     finally:
         app.close()
     print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report["expired"]:
+        print(
+            f"{report['expired']} review row(s) are older than "
+            f"{report['max_age_hours']:g}h and are archived, not requeued."
+        )
     if report["dry_run"]:
-        print("dry run: nothing was requeued. Re-run with --apply to requeue.")
+        print("dry run: nothing was requeued or archived. Re-run with --apply to apply.")
     return 0
 
 
@@ -2783,6 +2792,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="re-check parked membership/permission deliveries (dry-run by default)",
     )
     recheck.add_argument("--apply", action="store_true", help="requeue what is now permitted")
+    recheck.add_argument(
+        "--dry-run", action="store_true",
+        help="report only; never requeue or archive (wins over --apply)",
+    )
+    recheck.add_argument(
+        "--max-age-hours", type=float, default=24.0,
+        help="archive review rows older than this instead of requeueing them",
+    )
     recheck.add_argument("--limit", type=int, default=500)
     recheck.set_defaults(func=cmd_recheck_review)
 

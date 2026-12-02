@@ -20,10 +20,11 @@ import logging
 
 log = logging.getLogger(__name__)
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ..database.clock import utcnow
 from ..database.models import (
@@ -39,7 +40,7 @@ from ..database.models import (
 PROTECTED_STATUSES = frozenset(
     {"pending", "publishing", "needs_manager_review", "unknown_result"}
 )
-TERMINAL_STATUSES = frozenset({"published", "failed", "stopped"})
+TERMINAL_STATUSES = frozenset({"published", "failed", "stopped", "expired_in_review"})
 
 
 @dataclass

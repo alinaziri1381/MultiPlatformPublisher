@@ -294,6 +294,74 @@ def test_recheck_dry_run_changes_nothing(app, source_id):
         assert session.get(Delivery, delivery_id).status == "needs_manager_review"
 
 
+def test_recheck_archives_stale_rows_and_requeues_fresh_ones(app, source_id):
+    from mpp.database import Delivery
+
+    adapter = _VerdictAdapter("permitted")
+    app.adapters["mock"] = adapter
+    stale = _park(app, source_id, "@rc-age", "BOT_NOT_MEMBER", "rc-8")
+    fresh = _park(app, source_id, "@rc-age", "BOT_NOT_MEMBER", "rc-9")
+    with app.db.session() as session:
+        session.get(Delivery, stale).created_at = utcnow() - timedelta(hours=48)
+        session.commit()
+
+    report = asyncio.run(
+        app.recheck_review_deliveries(limit=100, max_age_hours=24)
+    )
+
+    assert report["max_age_hours"] == 24
+    assert report["expired"] == 1
+    assert report["requeued"] == 1
+    assert adapter.checks == ["@rc-age"]
+    with app.db.session() as session:
+        assert session.get(Delivery, stale).status == "expired_in_review"
+        assert session.get(Delivery, fresh).status == "pending"
+    assert "recheck_review_expired" in _actions(app)
+
+
+def test_recheck_stale_only_makes_no_network_call(app, source_id):
+    from mpp.database import Delivery
+
+    adapter = _VerdictAdapter("permitted")
+    app.adapters["mock"] = adapter
+    delivery_id = _park(app, source_id, "@rc-old", "BOT_NOT_MEMBER", "rc-10")
+    with app.db.session() as session:
+        session.get(Delivery, delivery_id).created_at = utcnow() - timedelta(hours=72)
+        session.commit()
+
+    report = asyncio.run(
+        app.recheck_review_deliveries(limit=100, max_age_hours=24)
+    )
+
+    assert report["destinations_checked"] == 0
+    assert report["expired"] == 1
+    assert adapter.checks == []
+    with app.db.session() as session:
+        assert session.get(Delivery, delivery_id).status == "expired_in_review"
+
+
+def test_recheck_stale_dry_run_reports_without_archiving(app, source_id):
+    from mpp.database import Delivery
+
+    adapter = _VerdictAdapter("permitted")
+    app.adapters["mock"] = adapter
+    delivery_id = _park(app, source_id, "@rc-old-dry", "PERMISSION_DENIED", "rc-11")
+    with app.db.session() as session:
+        session.get(Delivery, delivery_id).created_at = utcnow() - timedelta(hours=48)
+        session.commit()
+
+    report = asyncio.run(
+        app.recheck_review_deliveries(
+            limit=100, dry_run=True, max_age_hours=24
+        )
+    )
+
+    assert report["expired"] == 1
+    assert report["requeued"] == 0
+    with app.db.session() as session:
+        assert session.get(Delivery, delivery_id).status == "needs_manager_review"
+
+
 # --------------------------------------------------- pre-send customer gate
 
 
