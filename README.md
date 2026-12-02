@@ -162,7 +162,7 @@ MultiPlatformPublisher/
 │   ├── cli.py                        # رابط خط فرمان (۴۷ زیرفرمان)
 │   ├── dashboard.py                  # مرکز عملیات وب فارسی (RTL، محلی، توکن‌دار)
 │   ├── config.py                     # بارگذاری تنظیمات TOML و متغیرهای محیطی
-│   ├── database/                     # ۴۴ جدول SQLAlchemy + SQLite WAL + مهاجرت نسخه‌بندی‌شده (v21)
+│   ├── database/                     # ۴۴ جدول SQLAlchemy + SQLite WAL + مهاجرت نسخه‌بندی‌شده (v22)
 │   ├── core/                         # content_engine, routing_engine, queue_manager,
 │   │                                 # delivery_manager, scheduler, state_manager,
 │   │                                 # formatter, metrics, capacity
