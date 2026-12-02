@@ -21,8 +21,8 @@ class RoutingEngine:
     only produce permanent `needs_manager_review` noise.
     """
 
-    # Where the round-robin position is kept, so consecutive posts do not all
-    # land on the same groups when a per-post limit is set.
+    # Per-source round-robin position, so consecutive posts do not all land on
+    # the same groups and one busy source cannot consume another's turn.
     CURSOR_KEY = "routing_cursor"
 
     def __init__(self, db, blocked_keywords: list[str] | None = None,
@@ -87,19 +87,27 @@ class RoutingEngine:
                 if accepted and message.source_id not in accepted:
                     continue
                 routes.append(Route(destination.id, "channel_post"))
-            return self._apply_limit(session, routes)
+            return self._apply_limit(session, routes, int(message.source_id))
 
-    def _apply_limit(self, session, routes: list[Route]) -> list[Route]:
+    def _cursor_key(self, source_id: int) -> str:
+        return f"{self.CURSOR_KEY}:{int(source_id)}"
+
+    def _apply_limit(
+        self, session, routes: list[Route], source_id: int
+    ) -> list[Route]:
         """Cap a post at `limit` destinations, rotating for fairness.
 
         Without rotation the first N destinations would receive every post and
         the rest would never be used. The cursor is the last destination id
-        used, so the next post starts right after it and wraps around.
+        used, so the next post starts right after it and wraps around. It is
+        keyed by source: each source gets its own fair round-robin instead of
+        sharing one global position (which let a busy source starve others).
         """
         if self.limit <= 0 or len(routes) <= self.limit:
             return routes
 
-        row = session.get(Setting, self.CURSOR_KEY)
+        cursor_key = self._cursor_key(source_id)
+        row = session.get(Setting, cursor_key)
         cursor = 0
         if row is not None:
             try:
@@ -119,7 +127,7 @@ class RoutingEngine:
         ]
         payload = json.dumps(chosen[-1].destination_id)
         if row is None:
-            session.add(Setting(key=self.CURSOR_KEY, value_json=payload))
+            session.add(Setting(key=cursor_key, value_json=payload))
         else:
             row.value_json = payload
             row.updated_at = utcnow()

@@ -173,7 +173,8 @@ class Pruner:
 
     def run(self, *, dry_run: bool = True, metrics_days: int = 30,
             attempts_days: int = 90, updates_days: int = 14,
-            updates_keep: int = 1000, media_days: int = 90) -> dict[str, Any]:
+            updates_keep: int = 1000, media_days: int = 90,
+            max_deletions: int = 5000) -> dict[str, Any]:
         plan, work = self._plan(
             metrics_days=metrics_days,
             attempts_days=attempts_days,
@@ -181,11 +182,33 @@ class Pruner:
             updates_keep=updates_keep,
             media_days=media_days,
         )
+        planned = plan.to_dict()
+        # A hard ceiling per pass: a large backlog is drained over several
+        # passes instead of producing an unbounded delete/IO burst.
+        budget = max(0, int(max_deletions))
+        skipped = 0
+        for key in ("metrics", "attempts", "updates", "media"):
+            items = work[key]
+            if not items:
+                continue
+            if len(items) > budget:
+                skipped += len(items) - budget
+                work[key] = items[:budget]
+            budget -= len(work[key])
+        plan = PrunePlan(
+            metrics=len(work["metrics"]),
+            delivery_attempts=len(work["attempts"]),
+            telegram_updates=len(work["updates"]),
+            media_assets=len(work["media"]),
+        )
         plan.media_files = self._delete_media_files(work["media"], dry_run=True)
         if dry_run:
             return {
                 "dry_run": True,
                 "would_delete": plan.to_dict(),
+                "planned_before_cap": planned,
+                "skipped_due_to_cap": skipped,
+                "max_deletions": max_deletions,
                 "protected": sorted(PROTECTED_STATUSES),
             }
 
@@ -211,5 +234,8 @@ class Pruner:
         return {
             "dry_run": False,
             "deleted": plan.to_dict(),
+            "planned_before_cap": planned,
+            "skipped_due_to_cap": skipped,
+            "max_deletions": max_deletions,
             "protected": sorted(PROTECTED_STATUSES),
         }

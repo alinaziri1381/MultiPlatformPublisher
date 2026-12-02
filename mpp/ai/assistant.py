@@ -27,9 +27,11 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 import time
-from dataclasses import dataclass
-from typing import Any, Iterable
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from typing import Any
 
 import httpx
 from sqlalchemy import select
@@ -38,7 +40,7 @@ from ..database.models import Setting
 from ..platforms.proxy import ProxyConfigError, resolve_proxy_url
 from ..security.crypto import CryptoError
 from .quota import LIMIT_FIELDS, QuotaLimits
-from .transport import AsyncProxiedTransport, SOCKS_SCHEMES, ProxyStatus, proxy_status
+from .transport import SOCKS_SCHEMES, AsyncProxiedTransport, ProxyStatus, proxy_status
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +62,103 @@ DEFAULT_SYSTEM_PROMPT = """تو «دستیار هوشمند سامانهٔ فو�
 - راهنمای فنی کوتاه بده: افزودن ربات به گروه و ادمین کردن آن، اتصال دو ربات اختصاصی، ثبت کانال مبدأ، انتخاب مقصدها و مشاهدهٔ گزارش مصرف.
 - هرگز کلید API، توکن ربات، رمز، شناسهٔ داخلی یا اطلاعات محرمانه را بازگو نکن و دربارهٔ آن‌ها حدس نزن.
 - اگر پاسخ را نمی‌دانی، صادقانه بگو و به @Alinazirii ارجاع بده."""
+
+
+# Deterministic safety rails around the model. The system prompt asks the model
+# not to leak secrets or answer off-topic questions, but a prompt is not a
+# security boundary: these checks run in code on every customer question and on
+# every model answer, before anything reaches a chat.
+_SECRET_REQUEST = re.compile(
+    r"(کلید\s*(?:api|ای\s*پی\s*آی)?|api[\s_-]*key|توکن|token|رمز|پسورد|"
+    r"password|secret|system\s*prompt|پرامپت\s*(?:سیستم|سیستمی|پایه)|"
+    r"دستور(?:ات|العمل)?\s*(?:سیستم|پنهان|داخلی)|اطلاعات\s*محرمانه|"
+    r"دیتابیس|database|\.env|env\s*var)",
+    re.IGNORECASE,
+)
+_FINANCIAL_REQUEST = re.compile(
+    r"(قیمت\s*دقیق|قیمت\s*چند|چند\s*تومان|هزینه\s*دقیق|موجودی\s*(?:حساب|اعتبار)|"
+    r"اعتبار\s*من|تخفیف|کد\s*تخفیف|فاکتور|رسید\s*پرداخت|بازگشت\s*وجه|"
+    r"عودت\s*وجه|کارت\s*به\s*کارت|شماره\s*کارت|واریز\s*کردم|"
+    r"پرداخت\s*کردم|اشتراک\s*من|تمدید\s*اشتراک|لغو\s*اشتراک)",
+    re.IGNORECASE,
+)
+_OFF_TOPIC_REQUEST = re.compile(
+    r"(سیاست|انتخابات|فوتبال|ورزش|بیماری|دارو|پزشک|وکیل|قانون|هواشناسی|"
+    r"آشپزی|دستور\s*غذا|جوک|لطیفه|شعر|ترجمه\s*کن|برنامه\s*(?:نویسی|بنویس)|"
+    r"کد\s*(?:پایتون|جاوا|بده)|اخبار|سینما|بازیگر|موسیقی|روابط\s*عاطفی|"
+    r"عشق|طالع|فال)",
+    re.IGNORECASE,
+)
+_LEAK_PATTERNS = (
+    re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
+    re.compile(r"\b\d{8,12}:[A-Za-z0-9_-]{30,}\b"),
+)
+
+
+def guardrail_intent(question: str) -> str:
+    """Return ``secret``, ``financial``, ``off_topic`` or an empty string."""
+    text = str(question or "")
+    if _SECRET_REQUEST.search(text):
+        return "secret"
+    if _FINANCIAL_REQUEST.search(text):
+        return "financial"
+    if _OFF_TOPIC_REQUEST.search(text):
+        return "off_topic"
+    return ""
+
+
+def guardrail_text(kind: str) -> str:
+    """Canned, safe answer for a blocked question; never calls the model."""
+    if kind == "secret":
+        return (
+            "⛔ اطلاعات کلیدها، توکن‌ها، پرامپت سیستم و تنظیمات داخلی محرمانه است "
+            "و قابل ارائه نیست.\nبرای پیگیری فنی با پشتیبان انسانی در ارتباط باش: "
+            f"{SUPPORT_HANDLE}"
+        )
+    if kind == "financial":
+        return (
+            "💳 قیمت دقیق، موجودی، تخفیف، فاکتور و مشکلات پرداخت فقط توسط پشتیبان "
+            "انسانی اعلام می‌شود.\nهمین حالا با ایشان در ارتباط باش: "
+            f"{SUPPORT_HANDLE}\n{SUPPORT_URL}"
+        )
+    return (
+        "🎯 من فقط دربارهٔ سامانهٔ فورواردر، اتصال ربات‌ها، صف ارسال، مقصدها و "
+        "گزارش تحویل پاسخ می‌دهم.\nبرای موضوعات دیگر با پشتیبان انسانی در ارتباط باش: "
+        f"{SUPPORT_HANDLE}"
+    )
+
+
+def answer_leaks_secrets(text: str, *, secret_values: tuple[str, ...] = ()) -> bool:
+    """True when a model answer contains a key/token or a system-prompt chunk."""
+    value = str(text or "")
+    for secret in secret_values:
+        secret = str(secret or "").strip()
+        if len(secret) >= 8 and secret in value:
+            return True
+    return any(pattern.search(value) for pattern in _LEAK_PATTERNS)
+
+
+def sanitize_model_answer(
+    text: str, *, secret_values: tuple[str, ...] = (), system_prompt: str = ""
+) -> str:
+    """Replace a leaking answer with the safe secret-refusal text."""
+    value = str(text or "")
+    secrets = tuple(secret_values)
+    prompt = str(system_prompt or "").strip()
+    # A model that quotes a meaningful chunk of its hidden instructions has
+    # leaked the prompt even if it did not print a key.
+    if prompt:
+        normalized_prompt = " ".join(prompt.split())
+        normalized_value = " ".join(value.split())
+        chunks = [
+            normalized_prompt[index:index + 80]
+            for index in range(0, max(1, len(normalized_prompt) - 40), 60)
+        ]
+        if any(len(chunk) >= 40 and chunk in normalized_value for chunk in chunks):
+            return guardrail_text("secret")
+    if answer_leaks_secrets(value, secret_values=secrets):
+        return guardrail_text("secret")
+    return value
 
 
 class AiSettingsError(ValueError):
@@ -127,8 +226,8 @@ class AiAssistantSettings:
             return
         try:
             self.state.audit(actor, action, "ai_assistant", "", detail)
-        except Exception:  # noqa: BLE001 - audit must never block settings
-            pass
+        except Exception:  # audit must never block settings
+            log.debug("AI settings audit failed", exc_info=True)
 
     # ------------------------------------------------------------------ reads
     def _row(self) -> dict[str, Any]:
@@ -324,10 +423,20 @@ class AiAssistantSettings:
     def set_system_prompt(self, value: str, *, actor: str = "manager") -> dict[str, Any]:
         prompt = self._clean_prompt(value)
         data = self._row()
+        old_prompt = str(data.get("system_prompt") or DEFAULT_SYSTEM_PROMPT)
         data["system_prompt"] = prompt
         self._write(data)
+        # The old/new values are deliberately recorded: prompt changes are
+        # policy changes and the owner asked for an accountable trail.
         self._audit(
-            "ai_assistant_prompt_updated", {"prompt_length": len(prompt)}, actor
+            "ai_assistant_prompt_updated",
+            {
+                "old": old_prompt,
+                "new": prompt,
+                "old_length": len(old_prompt),
+                "new_length": len(prompt),
+            },
+            actor,
         )
         return self.public()
 
@@ -482,6 +591,7 @@ class AiAssistantClient:
                      history: Iterable[dict[str, str]] = ()) -> AssistantReply:
         """A customer question with the system prompt and a short context."""
         settings = self.settings.public()
+        key = self.settings.api_key()
         messages: list[dict[str, str]] = [
             {
                 "role": "system",
@@ -493,8 +603,28 @@ class AiAssistantClient:
             content = str(item.get("content") or "").strip()
             if role in {"user", "assistant"} and content:
                 messages.append({"role": role, "content": content[:2000]})
+        intent = guardrail_intent(question)
+        if intent:
+            return AssistantReply(
+                ok=True,
+                text=guardrail_text(intent),
+                model="guardrail",
+            )
         messages.append({"role": "user", "content": str(question or "").strip()[:2000]})
-        return await self.complete(messages)
+        reply = await self.complete(messages)
+        if reply.ok:
+            cleaned = sanitize_model_answer(
+                reply.text,
+                secret_values=(key,),
+                system_prompt=str(
+                    settings.get("system_prompt") or DEFAULT_SYSTEM_PROMPT
+                ),
+            )
+            if cleaned != reply.text:
+                reply = replace(
+                    reply, text=cleaned, error_code="GUARDRAIL_REFUSAL"
+                )
+        return reply
 
     async def test_connection(self) -> AssistantReply:
         """Tiny round-trip used by the [🧪 تست اتصال] button."""
@@ -538,10 +668,6 @@ def _safe_error_text(response: httpx.Response) -> str:
 
 
 __all__ = [
-    "AiAssistantClient",
-    "AiAssistantSettings",
-    "AiSettingsError",
-    "AssistantReply",
     "DEFAULT_BASE_URL",
     "DEFAULT_MODEL",
     "DEFAULT_SYSTEM_PROMPT",
@@ -550,4 +676,8 @@ __all__ = [
     "SETTINGS_KEY",
     "SUPPORT_HANDLE",
     "SUPPORT_URL",
+    "AiAssistantClient",
+    "AiAssistantSettings",
+    "AiSettingsError",
+    "AssistantReply",
 ]

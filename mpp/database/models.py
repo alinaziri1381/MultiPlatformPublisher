@@ -523,6 +523,9 @@ class Delivery(Base):
     operation_type: Mapped[str] = mapped_column(String(16), default="channel_post")
     status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # Automatic/manual recheck attempts for parked review rows. Bounded so a
+    # permanently missing bot cannot keep the queue busy forever.
+    review_retries: Mapped[int] = mapped_column(Integer, default=0)
     last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     # permanent | temporary | ambiguous (see core.error_policy)

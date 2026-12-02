@@ -1841,6 +1841,7 @@ def cmd_prune(args, config: AppConfig) -> int:
             updates_days=int(getattr(args, "updates_days", 14)),
             updates_keep=int(getattr(args, "updates_keep", 1000)),
             media_days=int(getattr(args, "media_days", 90)),
+            max_deletions=int(getattr(args, "max_deletions", 5000)),
         )
     finally:
         app.close()
@@ -1862,6 +1863,7 @@ def cmd_recheck_review(args, config: AppConfig) -> int:
                     or bool(getattr(args, "dry_run", False))
                 ),
                 max_age_hours=float(getattr(args, "max_age_hours", 24.0)),
+                retry_cap=int(getattr(args, "retry_cap", 3)),
             )
         )
     finally:
@@ -2785,6 +2787,10 @@ def build_parser() -> argparse.ArgumentParser:
     prune.add_argument("--updates-days", type=int, default=14)
     prune.add_argument("--updates-keep", type=int, default=1000)
     prune.add_argument("--media-days", type=int, default=90)
+    prune.add_argument(
+        "--max-deletions", type=int, default=5000,
+        help="hard ceiling for one pass (0 = delete nothing)",
+    )
     prune.set_defaults(func=cmd_prune)
 
     recheck = sub.add_parser(
@@ -2799,6 +2805,10 @@ def build_parser() -> argparse.ArgumentParser:
     recheck.add_argument(
         "--max-age-hours", type=float, default=24.0,
         help="archive review rows older than this instead of requeueing them",
+    )
+    recheck.add_argument(
+        "--retry-cap", type=int, default=3,
+        help="archive a denied row after this many rechecks (0 = unlimited)",
     )
     recheck.add_argument("--limit", type=int, default=500)
     recheck.set_defaults(func=cmd_recheck_review)

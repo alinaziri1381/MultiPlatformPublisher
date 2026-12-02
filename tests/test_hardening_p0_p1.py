@@ -340,6 +340,46 @@ def test_recheck_stale_only_makes_no_network_call(app, source_id):
         assert session.get(Delivery, delivery_id).status == "expired_in_review"
 
 
+def test_recheck_retry_cap_archives_a_permanently_denied_row(app, source_id):
+    from mpp.database import Delivery
+
+    adapter = _VerdictAdapter("denied")
+    app.adapters["mock"] = adapter
+    delivery_id = _park(app, source_id, "@rc-cap", "BOT_NOT_MEMBER", "rc-12")
+
+    report = asyncio.run(
+        app.recheck_review_deliveries(limit=100, retry_cap=1)
+    )
+
+    assert report["capped"] == 1
+    assert adapter.checks == ["@rc-cap"]
+    with app.db.session() as session:
+        row = session.get(Delivery, delivery_id)
+        assert row.status == "expired_in_review"
+        assert row.review_retries == 1
+    assert "recheck_review_retry_cap" in _actions(app)
+
+
+def test_recheck_permitted_resets_the_retry_counter(app, source_id):
+    from mpp.database import Delivery
+
+    adapter = _VerdictAdapter("permitted")
+    app.adapters["mock"] = adapter
+    delivery_id = _park(app, source_id, "@rc-reset", "BOT_NOT_MEMBER", "rc-13")
+    with app.db.session() as session:
+        session.get(Delivery, delivery_id).review_retries = 2
+        session.commit()
+
+    report = asyncio.run(
+        app.recheck_review_deliveries(limit=100, retry_cap=3)
+    )
+    assert report["requeued"] == 1
+    with app.db.session() as session:
+        row = session.get(Delivery, delivery_id)
+        assert row.status == "pending"
+        assert row.review_retries == 0
+
+
 def test_recheck_stale_dry_run_reports_without_archiving(app, source_id):
     from mpp.database import Delivery
 

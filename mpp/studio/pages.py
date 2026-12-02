@@ -477,13 +477,22 @@ class AiPage(BasePage):
 
         prompt_card = Card("راهنمای سیستم", "پرامپت پایه‌ای که به هر سؤال مشتری اضافه می‌شود")
         self.prompt = QPlainTextEdit()
-        self.prompt.setReadOnly(True)
+        self.prompt.setReadOnly(False)
         self.prompt.setMinimumHeight(230)
+        self.prompt.setPlaceholderText("راهنمای سیستم را اینجا ویرایش کنید…")
         self.prompt.setStyleSheet(
             f"background: {theme.SURFACE_ALT}; border: 1px solid {theme.BORDER};"
             "border-radius: 10px; padding: 10px; font-size: 12px;"
         )
         prompt_card.add(self.prompt)
+        prompt_actions = QHBoxLayout()
+        prompt_actions.setSpacing(8)
+        self.btn_save_prompt = _button(
+            "ذخیره راهنما", self._save_prompt, kind="PrimaryButton"
+        )
+        prompt_actions.addWidget(self.btn_save_prompt)
+        prompt_actions.addStretch(1)
+        prompt_card.add_layout(prompt_actions)
 
         columns.addWidget(settings_card, 2)
         columns.addWidget(prompt_card, 3)
@@ -538,6 +547,13 @@ class AiPage(BasePage):
             "Base URL", lambda: self.ctx.app.ai_assistant.set_base_url(value)
         )
 
+    def _save_prompt(self) -> None:
+        value = self.prompt.toPlainText().strip()
+        self.ctx.run_action(
+            "راهنمای سیستم",
+            lambda: self.ctx.app.ai_assistant.set_system_prompt(value),
+        )
+
     def apply(self, snapshot: dict[str, Any]) -> None:
         super().apply(snapshot)
         ai = snapshot.get("ai") or {}
@@ -566,7 +582,8 @@ class AiPage(BasePage):
             f"توکن {fa_int(limits.get('tokens', 0))}"
         )
         prompt = str(ai.get("system_prompt") or "")
-        if self.prompt.toPlainText() != prompt:
+        # Do not overwrite text while the owner is typing in the editor.
+        if not self.prompt.hasFocus() and self.prompt.toPlainText() != prompt:
             self.prompt.setPlainText(prompt)
 
 

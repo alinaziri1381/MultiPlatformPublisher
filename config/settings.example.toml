@@ -123,3 +123,21 @@ dir = "logs"
 level = "INFO"
 max_bytes = 5000000
 backup_count = 10
+
+[maintenance]
+# Safe periodic housekeeping. Prune never touches pending/review/unknown
+# deliveries, jobs, messages or audit_logs, and every pass has a hard cap.
+enabled = true
+interval_seconds = 3600
+prune_enabled = true
+prune_max_deletions = 2000
+prune_metrics_days = 30
+prune_attempts_days = 90
+prune_updates_days = 14
+prune_updates_keep = 1000
+prune_media_days = 90
+# Recheck respects message age and a per-delivery denial cap.
+recheck_enabled = true
+recheck_limit = 200
+recheck_max_age_hours = 24
+recheck_retry_cap = 3

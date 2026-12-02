@@ -8,6 +8,7 @@ import platform
 import re
 import shutil
 import sqlite3
+import time
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -368,6 +369,10 @@ class App:
         # added/toggled in the panel answers /start without a restart.
         self.panel_pollers: list[BotUpdatePoller] = []
         self._panel_tasks: dict[int, asyncio.Task] = {}
+        # Monotonic timestamps for the periodic safety jobs; zero means "due
+        # on the first maintenance pass after startup".
+        self._last_prune_at = 0.0
+        self._last_recheck_at = 0.0
 
     def _panel_specs(self, manager_token: str | None = None) -> list[tuple[int, str, str]]:
         """(account_id, label, token) for every bot that should have a menu."""
@@ -2614,7 +2619,8 @@ class App:
 
     async def recheck_review_deliveries(self, *, limit: int = 500,
                                          dry_run: bool = False,
-                                         max_age_hours: float = 24.0) -> dict[str, Any]:
+                                         max_age_hours: float = 24.0,
+                                         retry_cap: int = 0) -> dict[str, Any]:
         """Ask the platform again about parked membership/permission failures.
 
         Only temporary-in-nature verdicts are re-checked: a bot that was not a
@@ -2625,7 +2631,12 @@ class App:
         A delivery older than ``max_age_hours`` is never requeued: adding the
         bot later must not publish an old post. Stale rows move to the terminal
         ``expired_in_review`` status (audited) instead.
+
+        ``retry_cap > 0`` bounds repeated denials: after that many definitive
+        denials the row is archived instead of being retried forever. Transient
+        ``unknown`` verdicts do not consume the cap.
         """
+        cap = max(0, int(retry_cap or 0))
         age_hours = max(0.0, float(max_age_hours))
         cutoff = utcnow() - timedelta(hours=age_hours)
         with self.db.session() as session:
@@ -2668,17 +2679,23 @@ class App:
                             destination.account.kind if destination.account else "bot"
                         ),
                         "delivery_ids": [],
+                        "job_ids": set(),
+                        "retries": [],
                     },
                 )
                 item["delivery_ids"].append(int(delivery.id))
+                item["job_ids"].add(int(delivery.job_id))
+                item["retries"].append(int(delivery.review_retries or 0))
 
         report: dict[str, Any] = {
             "dry_run": bool(dry_run),
             "max_age_hours": age_hours,
+            "retry_cap": cap,
             "cutoff": cutoff.isoformat(timespec="seconds"),
             "review_rows": len(rows),
             "eligible": sum(len(item["delivery_ids"]) for item in targets.values()),
             "expired": 0,
+            "capped": 0,
             "destinations_checked": 0,
             "permitted": 0,
             "denied": 0,
@@ -2756,6 +2773,38 @@ class App:
             report["destinations_checked"] += 1
             report[verdict] += 1
             requeued = 0
+            capped = 0
+            if verdict == "denied" and cap:
+                if dry_run:
+                    capped = sum(
+                        1 for retries in item["retries"] if retries + 1 >= cap
+                    )
+                else:
+                    with self.db.session() as session:
+                        rows_to_update = (
+                            session.query(Delivery)
+                            .filter(
+                                Delivery.id.in_(item["delivery_ids"]),
+                                Delivery.status == "needs_manager_review",
+                            )
+                            .all()
+                        )
+                        for row in rows_to_update:
+                            row.review_retries = int(row.review_retries or 0) + 1
+                            if row.review_retries >= cap:
+                                row.status = "expired_in_review"
+                                row.not_before = None
+                                row.updated_at = utcnow()
+                                capped += 1
+                        session.commit()
+                    if capped:
+                        affected_jobs.update(item["job_ids"])
+                        self.state.audit(
+                            "manager", "recheck_review_retry_cap", "destination",
+                            item["destination_id"],
+                            {"deliveries": capped, "retry_cap": cap},
+                        )
+                report["capped"] += capped
             if verdict == "permitted":
                 # The cached verdict (often the very denial we are retrying) is
                 # stale by definition.
@@ -2778,6 +2827,7 @@ class App:
                                     Delivery.last_error_code: None,
                                     Delivery.last_error_text: None,
                                     Delivery.error_class: None,
+                                    Delivery.review_retries: 0,
                                     Delivery.updated_at: utcnow(),
                                 },
                                 synchronize_session=False,
@@ -2798,11 +2848,99 @@ class App:
                     "verdict": verdict,
                     "deliveries": len(item["delivery_ids"]),
                     "requeued": requeued,
+                    "capped": capped,
                 }
             )
+        for job_id in affected_jobs:
+            self.queue.finalize_job(job_id)
         return report
 
     # ------------------------------------------------------------------ run
+
+    def run_auto_prune(self) -> dict[str, Any]:
+        """One bounded, conservative prune pass for the maintenance loop."""
+        from .core.prune import Pruner
+
+        maintenance = self.config.maintenance
+        report = Pruner(
+            self.db, media_dir=self.config.data_dir / "media"
+        ).run(
+            dry_run=False,
+            metrics_days=maintenance.prune_metrics_days,
+            attempts_days=maintenance.prune_attempts_days,
+            updates_days=maintenance.prune_updates_days,
+            updates_keep=maintenance.prune_updates_keep,
+            media_days=maintenance.prune_media_days,
+            max_deletions=maintenance.prune_max_deletions,
+        )
+        self.state.audit(
+            "system", "maintenance_prune", "maintenance", "",
+            {
+                "deleted": report.get("deleted") or {},
+                "skipped_due_to_cap": int(report.get("skipped_due_to_cap") or 0),
+                "max_deletions": maintenance.prune_max_deletions,
+            },
+        )
+        log.info(
+            "maintenance prune: %s (skipped %s by cap)",
+            report.get("deleted") or {},
+            report.get("skipped_due_to_cap", 0),
+        )
+        return report
+
+    async def run_auto_recheck(self) -> dict[str, Any]:
+        """One bounded review recheck pass; stale/retry-capped rows are archived."""
+        maintenance = self.config.maintenance
+        report = await self.recheck_review_deliveries(
+            limit=maintenance.recheck_limit,
+            dry_run=False,
+            max_age_hours=maintenance.recheck_max_age_hours,
+            retry_cap=maintenance.recheck_retry_cap,
+        )
+        self.state.audit(
+            "system", "maintenance_recheck", "review", "",
+            {
+                "review_rows": report["review_rows"],
+                "expired": report["expired"],
+                "capped": report["capped"],
+                "requeued": report["requeued"],
+                "permitted": report["permitted"],
+                "denied": report["denied"],
+                "unknown": report["unknown"],
+                "retry_cap": report["retry_cap"],
+                "max_age_hours": report["max_age_hours"],
+            },
+        )
+        if report["expired"] or report["capped"] or report["requeued"]:
+            log.info(
+                "maintenance recheck: expired=%s capped=%s requeued=%s",
+                report["expired"], report["capped"], report["requeued"],
+            )
+        return report
+
+    async def _run_due_maintenance(self) -> None:
+        maintenance = self.config.maintenance
+        if not maintenance.enabled:
+            return
+        now = time.monotonic()
+        if (
+            maintenance.prune_enabled
+            and now - self._last_prune_at >= maintenance.interval_seconds
+        ):
+            self._last_prune_at = now
+            try:
+                await asyncio.to_thread(self.run_auto_prune)
+            except Exception:
+                log.exception("automatic prune failed")
+        if (
+            maintenance.recheck_enabled
+            and now - self._last_recheck_at >= maintenance.interval_seconds
+        ):
+            self._last_recheck_at = now
+            try:
+                await self.run_auto_recheck()
+            except Exception:
+                log.exception("automatic review recheck failed")
 
     async def _maintenance_loop(self) -> None:
         while not self.scheduler._stop.is_set():
@@ -2838,6 +2976,7 @@ class App:
                 # Safety net for updates left pending by a restart; the
                 # dedicated collector loop also flushes them every second.
                 await asyncio.to_thread(self.bot_collector.process_pending)
+                await self._run_due_maintenance()
             except Exception:
                 log.exception("background maintenance iteration failed")
             await self.scheduler._sleep_interruptible(60.0)

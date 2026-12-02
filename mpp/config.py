@@ -212,6 +212,29 @@ class LoggingConfig:
 
 
 @dataclass(frozen=True)
+class MaintenanceConfig:
+    """Safe, periodic housekeeping. Every destructive action has a hard cap."""
+
+    enabled: bool = True
+    interval_seconds: float = 3600.0
+    # Prune never touches pending/review/unknown deliveries, jobs, messages or
+    # audit logs. The cap bounds one pass; the next pass continues later.
+    prune_enabled: bool = True
+    prune_max_deletions: int = 2000
+    prune_metrics_days: int = 30
+    prune_attempts_days: int = 90
+    prune_updates_days: int = 14
+    prune_updates_keep: int = 1000
+    prune_media_days: int = 90
+    # Recheck is bounded by age and per-delivery retry count so a permanently
+    # missing bot cannot keep the review queue busy forever.
+    recheck_enabled: bool = True
+    recheck_limit: int = 200
+    recheck_max_age_hours: float = 24.0
+    recheck_retry_cap: int = 3
+
+
+@dataclass(frozen=True)
 class AppConfig:
     root: Path
     data_dir: Path
@@ -231,6 +254,7 @@ class AppConfig:
     mock_mode: bool = False
     # Local tunnel listener; disabled unless [proxy] enabled = true.
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
+    maintenance: MaintenanceConfig = field(default_factory=MaintenanceConfig)
 
 
 def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -257,6 +281,7 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
     rubika = _section(data, "rubika")
     backup = _section(data, "backup")
     log = _section(data, "logging")
+    maint = _section(data, "maintenance")
 
     proxy = ProxyConfig(
         enabled=_as_bool(px.get("enabled"), False),
@@ -388,6 +413,23 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
         rubika_enabled=_as_bool(rubika.get("enabled"), False),
         allow_external_staging=_as_bool(app.get("allow_external_staging"), False),
         mock_mode=_as_bool(app.get("mock_mode"), False),
+        maintenance=MaintenanceConfig(
+            enabled=_as_bool(maint.get("enabled"), True),
+            interval_seconds=max(60.0, _as_float(maint.get("interval_seconds"), 3600.0)),
+            prune_enabled=_as_bool(maint.get("prune_enabled"), True),
+            prune_max_deletions=max(0, _as_int(maint.get("prune_max_deletions"), 2000)),
+            prune_metrics_days=max(1, _as_int(maint.get("prune_metrics_days"), 30)),
+            prune_attempts_days=max(1, _as_int(maint.get("prune_attempts_days"), 90)),
+            prune_updates_days=max(1, _as_int(maint.get("prune_updates_days"), 14)),
+            prune_updates_keep=max(1, _as_int(maint.get("prune_updates_keep"), 1000)),
+            prune_media_days=max(1, _as_int(maint.get("prune_media_days"), 90)),
+            recheck_enabled=_as_bool(maint.get("recheck_enabled"), True),
+            recheck_limit=max(1, _as_int(maint.get("recheck_limit"), 200)),
+            recheck_max_age_hours=max(
+                1.0, _as_float(maint.get("recheck_max_age_hours"), 24.0)
+            ),
+            recheck_retry_cap=max(1, _as_int(maint.get("recheck_retry_cap"), 3)),
+        ),
     )
 
 

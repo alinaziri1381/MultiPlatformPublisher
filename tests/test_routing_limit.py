@@ -80,6 +80,46 @@ def test_limit_caps_deliveries_per_post_and_rotates(tmp_path):
         app.close()
 
 
+def test_round_robin_cursor_is_per_source(tmp_path):
+    app = _app(tmp_path, limit=20)
+    try:
+        app.init_defaults()
+        source_a = _source_id(app)
+        from mpp.database import Source
+
+        with app.db.session() as session:
+            source_b = Source(
+                platform="mock", external_id="mock-source-b", title="second"
+            )
+            session.add(source_b)
+            session.commit()
+            source_b_id = int(source_b.id)
+        _seed(app, 25, source_a)
+
+        first_a = _publish(app, source_a, "a1")
+        first_b = _publish(app, source_b_id, "b1")
+        # Each source starts at the beginning of its own rotation. With one
+        # global cursor, B would have started after A's last destination.
+        assert first_a == first_b
+
+        second_a = _publish(app, source_a, "a2")
+        assert second_a != first_a
+
+        from mpp.database import Setting
+
+        with app.db.session() as session:
+            keys = {
+                row.key
+                for row in session.query(Setting)
+                .filter(Setting.key.like("routing_cursor:%"))
+                .all()
+            }
+        assert f"routing_cursor:{source_a}" in keys
+        assert f"routing_cursor:{source_b_id}" in keys
+    finally:
+        app.close()
+
+
 def test_zero_limit_routes_every_destination(tmp_path):
     app = _app(tmp_path, limit=0)
     try:
