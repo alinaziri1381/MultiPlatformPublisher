@@ -1,182 +1,133 @@
-# MultiPlatformPublisher v3.0 (نسخه نهایی ویندوز بومی)
+# 📞 MultiPlatformPublisher
 
-سامانه‌ی **محلی و مقیاس‌پذیر** برای پایش کانال مبدأ با **یک ربات Telegram Bot API** و فوروارد خودکار پیام‌های دارای ایموجی 📞 به همهٔ گروه‌های مقصد فعال — **بدون حساب شخصی، Telethon، api_id/api_hash یا Session**. رباتManager هم Collector است و هم Publisher؛ محتوای اصلی با Forward تلگرام و بدون بازسازی دستی حفظ می‌شود.
+<div align="center">
 
-- **Local-First & Zero External Staging:** تمام رسانه‌ها با Dedup مبتنی بر `SHA-256` روی دیسک محلی ذخیره می‌شوند؛ هیچ فایل، لینک توکن یا پورت عمومی به بیرون باز نمی‌شود.
-- **Strict Formatter Contract:** بدون بازنویسی هوش مصنوعی، بدون کوتاه‌سازی خاموش کپشن؛ Forward اصلی متن/کپشن/فرمت/رسانه/آلبوم را حفظ می‌کند. فیلتر انتشار فقط وجود 📞 در متن یا کپشن است.
-- **Collector مبتنی بر Bot API:** ربات ادمین کانال، `channel_post` را با Long Polling می‌گیرد؛ آپدیت‌ها قبل از تأیید Offset در جدول `telegram_updates` ذخیره می‌شوند و آلبوم‌ها با `media_group_id` گروه‌بندی می‌شوند.
-- **Strict Fixed Mapping & Account-Scoped FloodWait:** هر مقصد دقیقاً به یک اکانت اختصاصی متصل است (سریال در هر اکانت، موازی بین اکانت‌ها)؛ خطای `429 FloodWait` فقط صف همان اکانت را متوقف می‌کند.
-- **ایمنی قطعی در برابر تکرار پیام:** وضعیت `unknown_result` هرگز به‌صورت خودکار تکرار نمی‌شود؛ تعیین تکلیف فقط با تصمیم صریح مدیر (`resolve-unknown` / ربات مدیر / داشبورد وب) انجام شده و در `AuditLog` ثبت می‌گردد.
+### یک ربات، همهٔ گروه‌ها
+
+**پیام‌های دارای ایموجی 📞 را از کانال مبدأ بگیر و خودکار به همهٔ گروه‌های مقصد فوروارد کن.**
+
+<br/>
+
+[![نسخه](https://img.shields.io/badge/version-3.0.0-6c5ce7?style=for-the-badge)](https://github.com/alinaziri1381/MultiPlatformPublisher/releases)
+[![ویندوز](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d6?style=for-the-badge&logo=windows&logoColor=white)](#)
+[![پایتون](https://img.shields.io/badge/Python-3.11%2B-3776ab?style=for-the-badge&logo=python&logoColor=white)](#)
+[![تست](https://img.shields.io/badge/tests-669%20passing-00b894?style=for-the-badge)](#)
+[![مجوز](https://img.shields.io/badge/license-MIT-fdcb6e?style=for-the-badge)](LICENSE)
+
+<br/>
+
+**[🌐 صفحهٔ معرفی](https://alinaziri1381.github.io/MultiPlatformPublisher/)** ·
+**[🎛️ راهنمای گرافیکی](docs/USER_GUIDE_FA.md)** ·
+**[🧠 مرجع تخصصی](docs/ADVANCED_FA.md)**
+
+</div>
 
 ---
 
-## ۱. پیش‌نیازها و نصب بومی ویندوز ۱۰/۱۱
+## 🚀 سه قدم تا اولین فوروارد
 
-| مورد | نسخه |
-|---|---|
-| سیستم‌عامل | Windows 10 / 11 (بومی؛ بدون WSL2 و بدون Docker) — قابل اجرا روی Linux/macOS جهت توسعه |
-| Python | 3.11 یا بالاتر (64-bit) |
-| فضای دیسک | حداقل ۵ گیگابایت آزاد |
+فقط سه خط؛ هیچ Docker، WSL یا سرور جداگانه‌ای لازم نیست.
 
-### نصب یک‌کلیکی روی ویندوز (PowerShell):
 ```powershell
+# ۱) نصب (یک‌کلیکی)
 powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1
-# اختیاری: ثبت تسک‌های خودکار در Windows Task Scheduler (اجرای موتور در لاگین + بکاپ روزانه ساعت ۰۹:۳۰)
-powershell -ExecutionPolicy Bypass -File scripts\windows\register_tasks.ps1
-```
 
-### نصب دستی:
-```powershell
-cd MultiPlatformPublisher
-py -3 -m venv .venv
-.venv\Scripts\activate
-pip install -e ".[full]"
-```
-
----
-
-## ۲. شروع سریع، شبیه‌سازی مقیاس بالا و مرکز عملیات وب
-
-```powershell
+# ۲) آماده‌سازی (تنظیمات، دیتابیس، کلید امنیتی)
 python -m mpp init
+
+# ۳) آزمون کامل بدون ارسال واقعی
 python -m mpp demo --count 3 --image
-python -m mpp demo --count 1 --album 3
-python -m mpp simulate --accounts 4 --destinations 300 --messages 15
-python -m mpp capacity --posts 15
-python -m mpp dashboard --host 127.0.0.1 --port 8765
 ```
 
-- **مرکز فرماندهی وب فارسی (`dashboard`):** رابط راست‌به‌چپ تاریک روی `127.0.0.1:8765` با توکن امنیتی نشست (`X-MPP-Token`)، نمودار وضعیت تحویل‌ها، تحلیل زنده ظرفیت و گلوگاه نگاشت ثابت، تأیید/رد موارد بررسی، تعیین تکلیف ایمن `unknown_result`، کلید توقف سراسری (`GLOBAL_STOP`)، بکاپ فوری و دفتر ممیزی.
-- **اجرای ۲۴/۷:** به‌صورت پیش‌فرض `window_enabled=false` است؛ دسته‌های ۵تایی، ۱۵ ثانیه بین ارسال‌ها و ۶۰ ثانیه بین دسته‌ها برای رعایت محدودیت گروه‌ها حفظ می‌شود.
+> هنوز ربات را وصل نکرده‌ای؟ فرقی نمی‌کند — `demo` همهٔ چرخه را شبیه‌سازی می‌کند و چیزی به تلگرام نمی‌فرستد.
+> برای اتصال واقعی: **[مرجع تخصصی → اتصال ربات](docs/ADVANCED_FA.md)**.
 
 ---
 
-## ۳. مرجع فرمان‌های اصلی CLI
+## 🧭 از کجا شروع کنم؟
 
-فهرست کامل ۸۷ زیرفرمان با `python -m mpp --help` در دسترس است؛ جدول زیر فرمان‌های روزمره را پوشش می‌دهد.
-
-| فرمان | کاربرد |
+| اگر می‌خواهی… | اینجا را ببین |
 |---|---|
-| `python -m mpp init` | ساخت تنظیمات، دیتابیس SQLite WAL، کلید DPAPI و موجودیت‌های پیش‌فرض |
-| `python -m mpp demo [--count N] [--image] [--album K]` | اجرای کامل چرخه آزمایشی (تک‌پیام، تصویر، یا آلبوم چندرسانه‌ای) |
-| `python -m mpp simulate --accounts 4 --destinations 300 --messages 15` | شبیه‌سازی مقیاس واقعی (۴۵۰۰+ تحویل موازی) و گزارش توان موتور |
-| `python -m mpp capacity [--destinations N] [--posts 15] [--json]` | تحلیل دقیق ظرفیت پنجره روزانه و گلوگاه نگاشت ثابت اکانت‌ها |
-| `python -m mpp run --confirm-live` | اجرای دائمی زمان‌بند، ربات تلگرام مدیر، حلقه نگهداری و بکاپ خودکار. بدون `--confirm-live` در حالت واقعی، صفر ارسال و صفر پولینگ انجام می‌شود |
-| `python -m mpp dashboard [--host 127.0.0.1] [--port 8765]` | اجرای مرکز عملیات وب فارسی (محلی + خروجی Prometheus در `/metrics`) |
-| `python -m mpp gui` | پنل اضطراری آفلاین ویندوز (Tkinter) برای مواقع قطعی تلگرام |
-| `python -m mpp status` | خلاصه فارسی وضعیت سامانه، نرخ انتشار، تخمین تخلیه و هشدارها |
-| `python -m mpp metrics [--hours 24]` | نمایش متریک‌های تجمیعی و هشدارهای عملیاتی |
-| `python -m mpp doctor` | عیب‌یابی محیط، حالت `WAL`، کلید رمزنگاری، فضای دیسک و آداپتورها |
-| `python -m mpp review [--limit 20]` | فهرست تحویل‌های `needs_manager_review` |
-| `python -m mpp approve <delivery_id>` | تأیید مدیر و بازگرداندن تحویل به صف |
-| `python -m mpp reject <delivery_id>` | رد و توقف دائمی تحویل |
-| `python -m mpp unknown [--limit 50]` | فهرست تحویل‌های با نتیجه نامشخص (`unknown_result`) |
-| `python -m mpp resolve-unknown <id> --decision {confirmed_sent,confirmed_not_sent,stop}` | تعیین تکلیف قطعی و ممیزی‌شده برای `unknown_result` توسط مدیر |
-| `python -m mpp dry-run <message_id>` | پیش‌نمایش مسیریابی و قواعد Formatter بدون هیچ تماس شبکه‌ای |
-| `python -m mpp add-source ...` | افزودن کانال/گروه منبع متعلق به شما |
-| `python -m mpp sources` | فهرست منابع و وضعیت مجوز |
-| `python -m mpp gaps [--limit 50]` | نمایش شکاف‌های تشخیص‌داده‌شده در شماره پیام‌های متوالی منابع |
-| `python -m mpp add-account --platform ... --kind bot --token ...` | افزودن حساب ربات و ذخیرهٔ رمزنگاری‌شدهٔ توکن (`AES-256-GCM`) |
-| `python -m mpp accounts` | فهرست حساب‌ها و وجود توکن/Session (بدون نمایش راز) |
-| `python -m mpp delete-bot-token <id> --confirm` | حذف توکن ربات با Audit (بدون Session شخصی) |
-| `python -m mpp check-access --source ... --destination ... --account-id ...` | بررسی read-only دسترسی منبع/مقصد |
-| `python -m mpp add-destination --account-id <id> ...` | افزودن مقصد با نگاشت ثابت به اکانت مشخص |
-| `python -m mpp destinations` | فهرست مقصدها و اکانت‌های متصل |
-| `python -m mpp enable-destination <id>` / `disable-destination <id>` | فعال/غیرفعال‌سازی فوری مقصد |
-| `python -m mpp rules` / `add-rule ...` | مشاهده و تعریف قوانین سفارشی Formatter به ازای مقصد یا پلتفرم |
-| `python -m mpp links [--limit 50]` | مشاهده لینک‌های تلگرامی کاتالوگ‌شده (با حفظ حروف بزرگ/کوچک توکن دعوت) |
-| `python -m mpp add-contact ...` / `contacts` | دفترچه مخاطبین دستی با پشتیبانی پرچم مزاحم‌نشوید (`DNT`) |
-| `python -m mpp export-contacts out.xlsx --format xlsx [--exclude-dnt]` | خروجی امن CSV/Excel (شماره تلفن با فرمت Text `@` + ضد Formula Injection) |
-| `python -m mpp backup [--kind manual]` | تهیه بکاپ رمزنگاری‌شده `AES-256-GCM` با سیاست نگهداری روزانه/هفتگی |
-| `python -m mpp restore <backup.enc>` | بازگردانی امن بکاپ با بکاپ ایمنی `pre-restore`؛ بالا آمدن تضمینی در `GLOBAL_STOP` |
-| `python -m mpp key-status` | نمایش منبع کلید و fingerprint (بدون راز) |
-| `python -m mpp key-export <path>` | escrow رمزگذاری‌شده با passphrase برای بازیابی روی ماشین دیگر |
-| `python -m mpp key-import <path> --confirm` | بازگردانی کلید پس از اعتبارسنجی با ciphertextهای موجود |
-| `python -m mpp audit [--limit 50]` | مشاهده دفتر ممیزی عملیات حساس (`AuditLog`) |
-| `python -m mpp export-report report.html` | تولید گزارش اجرایی مستقل فارسی (HTML آفلاین قابل چاپ) |
+| 🎛️ با **پنجرهٔ گرافیکی** کار کنی و همه‌چیز را با دکمه ببینی | **[راهنمای گرافیکی](docs/USER_GUIDE_FA.md)** |
+| 🧠 همهٔ **دستورهای CLI، امنیت، تست و معماری** را بدانی | **[مرجع تخصصی](docs/ADVANCED_FA.md)** |
+| 🌐 نسخهٔ **سایت معرفی** را ببینی | **[صفحهٔ زنده](https://alinaziri1381.github.io/MultiPlatformPublisher/)** |
+| 🏗️ **معماری و تصمیم‌های مهندسی** را بخوانی | **[ARCHITECTURE](docs/ARCHITECTURE.md)** |
+| 🛠️ در **عملیات روزمره** مشکلی را رفع کنی | **[RUNBOOK](docs/RUNBOOK.md)** |
+
+**تازه‌کار هستی؟** مسیر پیشنهادی: `install` → `init` → `demo` → `gui` → بعد ربات را وصل کن.
 
 ---
 
-## ۴. اتصال ربات واحد و راه‌اندازی واقعی
+## ⚡️ در ۳۰ ثانیه چه‌کار می‌کند؟
 
-1. **ثبت تنها ربات مدیر (توکن رمزنگاری‌شده، بدون نمایش در لاگ):**
-   ```powershell
-   python -m mpp add-account --platform telegram --label alinaziribot --kind bot
-   # ربات مدیر همین یکی است: @alinaziribot (برچسب قدیمی manager-bot هم پذیرفته می‌شود).
-   # توکن به‌صورت پرسش مخفی (getpass) گرفته می‌شود و در history نمی‌ماند.
-   ```
-   همان ربات را در کانال مبدأ **ادمین** و در همهٔ گروه‌های مقصد **ادمین دارای مجوز ارسال** کنید. هیچ شماره، کد، 2FA، `api_id`، `api_hash` یا Session شخصی لازم نیست.
-2. **فعال‌سازی در `config/settings.toml`:**
-   ```toml
-   [app]
-   mock_mode = false
+```mermaid
+flowchart LR
+    A["📣 کانال مبدأ<br/>پیام‌های 📞"] --> B["🤖 ربات مدیر<br/>@alinaziribot"]
+    B --> C[("🗄️ صف محلی<br/>SQLite")]
+    C --> D["👥 گروه ۱"]
+    C --> E["👥 گروه ۲"]
+    C --> F["👥 گروه …"]
+```
 
-   [telegram]
-   bot_enabled = true
-   admin_bot_account_id = 1   # شناسهٔ حساب ربات مدیر (@alinaziribot)
-   admin_ids = [123456789]    # فقط شناسه عددی مدیر پنل
-   ```
-   سپس `python -m mpp add-source --external-id @source-channel` و `python -m mpp add-destination --external-id @dest-group` (بدون نیاز به حساب شخصی).
-3. **Kill Switch شبکه:** در حالت غیر Mock، مسیر IPهای دیتاسنتر تلگرام بررسی می‌شود و در صورت افتادن تونل VPN، انتشار تلگرام بلافاصله متوقف می‌گردد.
-4. **سیاست حافظهٔ آپدیت:** Bot API آپدیت‌ها را حداکثر ۲۴ ساعت نگه می‌دارد؛ Offset در دیتابیس ذخیره می‌شود تا Restart باعث گم‌شدن یا تکرار نشود. تاریخچهٔ قدیمی‌تر از اولین اجرا پردازش نمی‌شود.
+- ربات در کانال مبدأ **ادمین** است و `channel_post`ها را می‌گیرد.
+- اگر پیام 📞 باشد، در صف محلی قرار می‌گیرد و به گروه‌های مقصد فوروارد می‌شود.
+- همهٔ رسانه‌ها با اثرانگشت `SHA-256` روی **همین کامپیوتر** نگه‌داری می‌شوند؛ هیچ فایل یا لینکی به بیرون نمی‌رود.
 
 ---
 
-## ۵. وضعیت آداپتورهای پلتفرم‌ها
+## ✨ چهار قولی که به آن پایبندیم
 
-| پلتفرم | وضعیت پیش‌فرض | جزئیات فنی |
+| | قول | یعنی چه |
 |---|---|---|
-| **Mock** | فعال در `mock_mode` | شبیه‌ساز کامل تأخیر، آلبوم چندرسانه‌ای، `FloodWait`، خطای شبکه و مجوزها |
-| **Telegram Bot API** | آماده بهره‌برداری | ارسال متن، عکس، ویدیو، فایل، آلبوم (`sendMediaGroup`)، بررسی مجوز `getChatMember` و پشتیبانی چندتوکنی |
-| **Telegram Bot API Collector** | آماده | دریافت `channel_post`، فیلتر 📞، گروه‌بندی آلبوم و Forward با همان ربات؛ بدون Session شخصی |
-| **Instagram** | `BLOCKED_BY_STORAGE_POLICY` | صرفاً Meta Graph API رسمی؛ به دلیل نیاز API رسمی به URL عمومی و سیاست Zero External Staging مسدود است؛ استوری کپشن‌دار هم به `needs_manager_review` می‌رود |
-| **Bale** | `Disabled` (Feature-Toggled) | کلاینت رسمی Bot API پیاده‌سازی شده و تا تست زنده با حساب واقعی خاموش است |
-| **Rubika** | `Disabled` (Feature-Toggled) | کلاینت رسمی Bot API v3 پیاده‌سازی شده و تا تست زنده با حساب واقعی خاموش است |
+| 🔒 | **همه‌چیز محلی** | دیتابیس، رسانه‌ها و کلید رمزنگاری روی همین سیستم می‌مانند. |
+| 🧾 | **فوروارد اصل، بدون بازنویسی** | متن، کپشن، فرمت، عکس و آلبوم همان‌طور که هست منتقل می‌شوند. |
+| 🧩 | **نگاشت ثابت** | هر گروه دقیقاً به یک حساب ارسال وصل است؛ خطای `FloodWait` فقط همان حساب را متوقف می‌کند. |
+| 🛑 | **هیچ ارسال تکراری** | نتیجهٔ نامشخص هرگز خودکار تکرار نمی‌شود؛ تصمیم با مدیر است. |
 
 ---
 
-## ۶. تست خودکار، تست بار و تست آشوب (Chaos)
+## 🎛️ یک نگاه به پنجرهٔ گرافیکی
 
 ```powershell
-python -m pytest -q
+python -m mpp gui
 ```
 
-مجموعه تست شامل **۶۶۹ تست خودکار** است (شامل Collector جدید Bot API، فیلتر 📞، آلبوم، Dedupe، Restart، صف و مسیر Forward):
-- رمزنگاری `AES-256-GCM` و ذخیره توکن چنداکانتی
-- ماشین وضعیت تحویل، بازیابی پس از کرش و عدم تکرار خودکار `unknown_result`
-- ایزوله‌سازی `FloodWait` فقط روی اکانت درگیر (بدون توقف سایر اکانت‌ها)
-- تست بار (`test_load.py`)، شبیه‌ساز مقیاس ۳۰۰ مقصد، و تست آشوب (`test_chaos.py`)
-- قوانین سخت‌گیرانه `JoinGovernor` (حداکثر ۱ عضویت در ۲۰ دقیقه، حفاظت مطلق از عضویت‌های ازپیش‌موجود، الزام تأیید صریح مدیر و مجوز API)
-- خروجی اکسل ایمن (قالب متنی `@` برای شماره‌ها + فیلتر `DNT` + ضد Formula Injection)
-- تشخیص شکاف منبع (`SourceGap`)، متریک‌های Prometheus و احراز هویت توکنی داشبورد وب
+منوی راست، محتوا در چپ، اعداد فارسی و به‌روزرسانی زندهٔ هر ۵ ثانیه:
+
+`داشبورد` · `گروه‌ها` · `مشتریان` · `خطاها` · `کنترل اضطراری` · `بررسی مدیر` · `دفتر ممیزی` · `امنیت`
+
+همهٔ دکمه‌ها روی موتور واقعی اثر می‌گذارند و در دفتر ممیزی ثبت می‌شوند — نه فقط پنهان‌کردن دکمه.
 
 ---
 
-## ۷. ساختار پروژه
+## 🛟 سه پرسش پرتکرار
 
-```text
-MultiPlatformPublisher/
-├── mpp/
-│   ├── app.py                        # هسته هماهنگ‌کننده، شبیه‌ساز مقیاس و گزارش اجرایی
-│   ├── cli.py                        # رابط خط فرمان (۴۷ زیرفرمان)
-│   ├── dashboard.py                  # مرکز عملیات وب فارسی (RTL، محلی، توکن‌دار)
-│   ├── config.py                     # بارگذاری تنظیمات TOML و متغیرهای محیطی
-│   ├── database/                     # ۴۴ جدول SQLAlchemy + SQLite WAL + مهاجرت نسخه‌بندی‌شده (v22)
-│   ├── core/                         # content_engine, routing_engine, queue_manager,
-│   │                                 # delivery_manager, scheduler, state_manager,
-│   │                                 # formatter, metrics, capacity
-│   ├── platforms/                    # base_adapter, mock_adapter, telegram/bot_adapter,
-│   │                                 # instagram, bale, rubika
-│   ├── collectors/                   # source_collector (Bot API), telegram_updates, links, join_governor
-│   ├── contacts/                     # مدیریت دستی مخاطبین، DNT و خروجی امن CSV/XLSX
-│   ├── media/                        # storage (SHA-256 dedup), converter, temp
-│   ├── security/                     # dpapi (ctypes), crypto (AES-256-GCM), store, single_instance
-│   ├── network/                      # بررسی غیرمخرب مسیر VPN و Kill Switch
-│   ├── admin/                        # telegram_bot (فارسی دکمه‌ای), local_manager (Tkinter)
-│   └── backup/                       # بکاپ/بازگردانی رمزنگاری‌شده با GLOBAL_STOP پس از بازیابی
-├── scripts/
-│   ├── phase0_*.py                   # اسکریپت‌های ممیزی فاز صفر
-│   └── windows/                      # اسکریپت‌های نصب و Windows Task Scheduler (بدون Docker/WSL)
-├── tests/                            # ۶۶۹ تست واحد، یکپارچه، امنیتی، بار و آشوب
-└── docs/                             # ARCHITECTURE.md, RUNBOOK.md, FINAL_PHASE_REPORT.md, phase-0/
-```
+<details>
+<summary><b>چرا هیچ‌چیز ارسال نمی‌شود؟</b></summary>
+
+سه دلیل رایج: حالت `mock_mode` روشن است، ربات مدیر در گروه مقصد ادمین نیست، یا هنوز اولین اجرای واقعی را تأیید نکرده‌ای. وضعیت دقیق در `python -m mpp status` و در داشبورد دیده می‌شود.
+</details>
+
+<details>
+<summary><b>آیا امن است؟</b></summary>
+
+بله. توکن ربات با `DPAPI` ویندوز محافظت می‌شود، بکاپ‌ها با `AES-256-GCM` رمز می‌شوند و هیچ توکن یا Sessionی در صفحه‌ها، لاگ‌ها یا خروجی‌ها چاپ نمی‌شود.
+</details>
+
+<details>
+<summary><b>روی سیستم دیگر هم کار می‌کند؟</b></summary>
+
+بله. نصب روی ویندوز ۱۰/۱۱ بومی است (بدون WSL و Docker). بازگردانی روی سیستم تازه با `key-import` و `restore` انجام می‌شود؛ جزئیات در مرجع تخصصی.
+</details>
+
+---
+
+<div align="center">
+
+**[🎛️ شروع با پنجرهٔ گرافیکی](docs/USER_GUIDE_FA.md)** ·
+**[🧠 مرجع کامل تخصصی](docs/ADVANCED_FA.md)** ·
+**[📦 انتشارها](https://github.com/alinaziri1381/MultiPlatformPublisher/releases)**
+
+<sub>MIT © علی نظیری · ساخته‌شده برای ویندوز ۱۰/۱۱ · <a href="LICENSE">مجوز</a></sub>
+
+</div>
