@@ -21,7 +21,7 @@ def _menu_bot(app, account_id: int) -> tuple[AdminBot, list[str]]:
     bot = AdminBot("123456:AAbbCCddEEffGG", [1], app, account_id=account_id)
     sent: list[str] = []
 
-    async def fake_send(chat_id, text, reply_markup=None):
+    async def fake_send(chat_id, text, reply_markup=None, parse_mode=None):
         sent.append(text)
 
     bot.send = fake_send  # type: ignore[method-assign]

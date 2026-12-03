@@ -45,7 +45,7 @@ def _bot(app):
     bot = AdminBot("token", [1], app)
     sent: list[str] = []
 
-    async def fake_send(chat_id, text, reply_markup=None):
+    async def fake_send(chat_id, text, reply_markup=None, parse_mode=None):
         sent.append(text)
 
     bot.send = fake_send  # type: ignore[method-assign]

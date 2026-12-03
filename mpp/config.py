@@ -4,6 +4,7 @@ import os
 import sys
 import tomllib
 from dataclasses import dataclass, field
+from dotenv import load_dotenv
 from pathlib import Path
 from typing import Any
 
@@ -193,6 +194,15 @@ def telegram_proxy_url(proxy: ProxyConfig) -> str:
 class InstagramConfig:
     enabled: bool = False
     allow_external_staging_url: bool = False
+    # Official Graph API credentials. Never rendered by any panel; the health
+    # snapshot only reports whether they exist.
+    access_token: str = ""
+    ig_user_id: str = ""
+    graph_base: str = "https://graph.facebook.com"
+    graph_version: str = "v21.0"
+    # A public URL prefix the owner already hosts (S3/CDN). Empty keeps the
+    # zero-external-staging policy and fails closed.
+    staging_base_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -276,8 +286,22 @@ def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def load_env(root: Path) -> None:
+    """Read ``<root>/.env`` into the process environment.
+
+    ``.env`` is where ``npx extraorbital provision . --source freebuff`` writes
+    the resources it creates (see ``.env.example``). Loading it here means the
+    CLI, the dashboard, Studio and the packaged .exe all see the same values,
+    and a real environment variable still wins over the file.
+    """
+    path = root / ".env"
+    if path.is_file():
+        load_dotenv(path, override=False)
+
+
 def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig:
     root = (root or Path(os.environ.get("MPP_ROOT", PROJECT_ROOT))).resolve()
+    load_env(root)
     cfg_path = path or root / "config" / "settings.toml"
 
     data: dict[str, Any] = {}
@@ -411,6 +435,17 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
             allow_external_staging_url=_as_bool(
                 ig.get("allow_external_staging_url"), app.get("allow_external_staging", False)
             ),
+            access_token=(
+                os.environ.get("MPP_INSTAGRAM_TOKEN")
+                or str(ig.get("access_token", "") or "")
+            ),
+            ig_user_id=(
+                os.environ.get("MPP_INSTAGRAM_USER_ID")
+                or str(ig.get("ig_user_id", "") or "")
+            ),
+            graph_base=str(ig.get("graph_base", "https://graph.facebook.com") or ""),
+            graph_version=str(ig.get("graph_version", "v21.0") or "v21.0"),
+            staging_base_url=str(ig.get("staging_base_url", "") or ""),
         ),
         backup=BackupConfig(
             enabled=_as_bool(backup.get("enabled"), True),
@@ -460,3 +495,8 @@ def ensure_dirs(config: AppConfig) -> None:
     (config.data_dir / "media" / "temp").mkdir(parents=True, exist_ok=True)
     config.backup.dir.mkdir(parents=True, exist_ok=True)
     config.logging.dir.mkdir(parents=True, exist_ok=True)
+    # The welcome banner and the sub-bot avatar ship inside the package but are
+    # read from <data>/branding; seed them once so a fresh install has a face.
+    from .branding import ensure_brand_assets
+
+    ensure_brand_assets(config.data_dir)

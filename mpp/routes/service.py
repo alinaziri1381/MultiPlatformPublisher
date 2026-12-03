@@ -376,7 +376,7 @@ class PublishRouteService:
             session.delete(item)
             session.commit()
         self._audit(actor, "publish_route_destination_removed", route_id,
-                    {"route_destination_id": route_destination_id})
+                    {"route_destination_id": int(route_destination_id)})
         return True
 
     def set_destination_enabled(self, route_destination_id: int, enabled: bool,
@@ -385,11 +385,13 @@ class PublishRouteService:
             item = session.get(RouteDestination, int(route_destination_id))
             if item is None:
                 return False
+            route_id = int(item.route_id)
             item.enabled = bool(enabled)
             item.updated_at = utcnow()
             session.commit()
-        self._audit(actor, "publish_route_destination_toggled",
-                    int(route_destination_id), {"enabled": bool(enabled)})
+        self._audit(actor, "publish_route_destination_toggled", route_id,
+                    {"route_destination_id": route_destination_id,
+                     "enabled": bool(enabled)})
         return True
 
     def _ensure_destination(self, session, platform: str, destination_type: str,
@@ -510,8 +512,10 @@ class PublishRouteService:
 
     @staticmethod
     def _matches(route: PublishRoute, source_id: int, key: str) -> bool:
-        if route.source_id is not None:
-            return int(route.source_id) == source_id
+        if route.source_id is not None and int(route.source_id) == source_id:
+            return True
+        # A recreated Source row gets a new id; the stored channel text keeps
+        # the route alive instead of silently stopping publication.
         if not key:
             return False
         route_key = _channel_key(route.source_channel)

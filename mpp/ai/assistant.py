@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 import re
 import time
 from collections.abc import Iterable
@@ -50,6 +51,24 @@ DEFAULT_MODEL = "gpt-4o-mini"
 SUPPORT_HANDLE = "@Alinazirii"
 SUPPORT_URL = "https://t.me/Alinazirii"
 MASK = "••••••••"
+# Credentials may also come from the environment: ``extraorbital provision``
+# writes OPENAI_API_KEY / OPENAI_BASE_URL into ``.env`` (see ``.env.example``),
+# and the MPP_AI_* names override them. A value saved in the panel wins, so the
+# owner's explicit choice is never silently replaced.
+ENV_API_KEY = ("MPP_AI_API_KEY", "OPENAI_API_KEY")
+ENV_BASE_URL = ("MPP_AI_BASE_URL", "OPENAI_BASE_URL")
+ENV_MODEL = ("MPP_AI_MODEL",)
+
+
+def _env_value(names: tuple[str, ...]) -> str:
+    """First non-empty value among ``names`` in the environment, else ""."""
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
 # Enough for a slow reasoning model; a blocked route still fails while the
 # owner watches, and the panel offers the tunnel/direct diagnosis.
 MAX_TIMEOUT_SECONDS = 60.0
@@ -252,7 +271,9 @@ class AiAssistantSettings:
         return self._row()
 
     def api_key(self) -> str:
-        return self._decrypt_key(str(self._row().get("api_key_secret") or ""))
+        return self._decrypt_key(str(self._row().get("api_key_secret") or "")) or _env_value(
+            ENV_API_KEY
+        )
 
     # ------------------------------------------------------------------ proxy
     def proxy_url(self) -> str:
@@ -315,9 +336,11 @@ class AiAssistantSettings:
     def public(self) -> dict[str, Any]:
         """Everything a screen may show: never the key itself."""
         data = self._row()
-        key = self._decrypt_key(str(data.get("api_key_secret") or ""))
-        base_url = str(data.get("base_url") or DEFAULT_BASE_URL)
-        model = str(data.get("model_name") or DEFAULT_MODEL)
+        key = self._decrypt_key(str(data.get("api_key_secret") or "")) or _env_value(ENV_API_KEY)
+        base_url = str(data.get("base_url") or "").strip() or _env_value(ENV_BASE_URL)
+        base_url = base_url or DEFAULT_BASE_URL
+        model = str(data.get("model_name") or "").strip() or _env_value(ENV_MODEL)
+        model = model or DEFAULT_MODEL
         prompt = str(data.get("system_prompt") or DEFAULT_SYSTEM_PROMPT)
         route = self.proxy_status()
         limits = self.daily_limits()

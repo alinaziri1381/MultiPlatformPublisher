@@ -17,6 +17,8 @@ dependencies = [
     "PySocks>=1.7",
     # Async OpenAI-compatible client for the AI support assistant.
     "httpx>=0.28",
+    # Loads `.env`, where `extraorbital provision` writes credentials.
+    "python-dotenv>=1.0",
 ]
 
 [project.optional-dependencies]
@@ -27,13 +29,28 @@ studio = ["PySide6>=6.7"]
 # `mpp auth` / `join-links` / `export-invites` and any user-kind account.
 joiner = ["telethon>=1.36"]
 full = ["Pillow>=10", "openpyxl>=3.1", "telethon>=1.36", "PySide6>=6.7"]
-dev = ["pytest>=8", "pytest-cov>=5"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff==0.17.6"]
 
 [project.scripts]
 mpp = "mpp.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["mpp*"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+# CI gates on these families only: the tree is clean for them, so a red lint
+# run always means the change introduced the problem. E402 stays out of the
+# gate because several modules import after runtime setup on purpose.
+select = ["E4", "F"]
+ignore = ["E402"]
+
+[tool.ruff.lint.per-file-ignores]
+# Pre-existing unused imports; dropping them is a separate change.
+"mpp/ai/healer.py" = ["F401"]
+"mpp/cli.py" = ["F401"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

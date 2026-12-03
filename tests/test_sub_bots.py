@@ -136,13 +136,14 @@ class Recorder:
 def test_the_official_welcome_and_menu_are_the_advertised_identity():
     config = default_config()
     assert config["welcome"] == DEFAULT_WELCOME
-    assert config["welcome"].startswith(
-        "💎 به ربات رسمی سامانه هوشمند فورواردر و مدیریت محتوا خوش آمدید!"
-    )
+    assert config["welcome"].startswith("💎 <b>به سامانه فورواردر خوش آمدید</b>")
     assert "علی نظیری" in config["welcome"]
     assert SUPPORT_URL in config["welcome"]
+    # The channel link ships inside the welcome, not only in a button.
+    assert "https://t.me/atuoforw" in config["welcome"]
+    assert len(config["welcome"]) <= 1024  # it rides as a photo caption
     assert config["welcome"].rstrip().endswith(
-        "جهت شروع و استفاده از خدمات، یکی از گزینه‌های زیر را انتخاب کنید:"
+        "یکی از گزینه‌های زیر را انتخاب کنید:"
     )
     labels = [b["label"] for b in config["buttons"] if b["keyboard"] == "inline"]
     assert labels[:4] == [
@@ -371,7 +372,10 @@ def test_plans_and_status_views_answer_from_the_live_data(app):
     text, markup = plans_view(app)
     assert "تعرفه" in text
     assert any("تومان" in line for line in text.splitlines())
-    assert markup["inline_keyboard"][0][0]["url"] == SUPPORT_URL
+    buy = [row[0] for row in markup["inline_keyboard"] if row and row[0].get("callback_data", "").startswith("sb:buy:")]
+    assert buy, text
+    urls = [cell.get("url") for row in markup["inline_keyboard"] for cell in row if cell.get("url")]
+    assert SUPPORT_URL in urls
 
     # An id nobody registered gets the honest "not enrolled yet" answer.
     call = Recorder()
@@ -417,3 +421,35 @@ def test_sync_branding_upgrades_stored_bots_just_once(app, monkeypatch):
     assert any(b["id"] == "inline-custom" for b in upgraded["buttons"])
     # Running it again changes nothing: the bots are already on this version.
     assert service.sync_branding(publish=False)["upgraded"] == []
+
+
+def test_start_sends_the_banner_as_the_welcome_caption(app):
+    """When the shipped banner exists, /start is one photo, not a text wall."""
+    banner = app.config.data_dir / "branding" / "welcome-banner.jpg"
+    banner.parent.mkdir(parents=True, exist_ok=True)
+    banner.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg")
+
+    calls: list[tuple[str, dict, list | None]] = []
+
+    def call(method, fields=None, files=None):
+        calls.append((method, dict(fields or {}), files))
+        return {"ok": True, "result": []}
+
+    handle_update(
+        validate_config(default_config()),
+        {"message": {"chat": {"id": 5, "type": "private"},
+                     "from": {"id": 42, "first_name": "A"},
+                     "text": "/start"}},
+        call,
+        app=app,
+    )
+    photo = next(fields for method, fields, _files in calls if method == "sendPhoto")
+    assert photo["parse_mode"] == "HTML"
+    assert photo["caption"].startswith("💎 <b>به سامانه فورواردر")
+    uploaded = next(files for method, _fields, files in calls if method == "sendPhoto")
+    assert uploaded and uploaded[0][0] == "photo"
+    welcome_texts = [
+        fields["text"] for method, fields, _files in calls
+        if method == "sendMessage" and "خوش آمدید" in fields.get("text", "")
+    ]
+    assert welcome_texts == []

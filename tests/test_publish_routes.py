@@ -44,7 +44,7 @@ class _FlakyTelegram(MockAdapter):
     async def send(self, request):
         if request.destination_external_id.endswith("bad"):
             return PublishResult(
-                status="failed", error_code="INSTAGRAM_HTTP_400", error_text="boom"
+                status="failed", error_code="CHAT_WRITE_FORBIDDEN", error_text="boom"
             )
         return PublishResult(status="published", remote_id="ok-telegram")
 
@@ -143,6 +143,36 @@ def test_one_blocked_destination_does_not_block_the_rest(app, source_id):
     assert len({status for status in statuses if status != "published"}) >= 1
 
 
+def test_concurrent_deliveries_isolate_a_failure(app, source_id):
+    app.adapters["telegram:bot"] = _FlakyTelegram(MockConfig(latency_ms=0))
+    route = app.routes.create("همزمان", source_id=source_id)
+    app.add_route_destination(route["id"], "telegram", "group", "@route-ok")
+    app.add_route_destination(route["id"], "telegram", "group", "@route-bad")
+
+    result = _ingest_numeric(app, source_id, suffix="parallel")
+    routes = app.routing.routes_for(result.message_id)
+    app.queue.enqueue(result.message_id, routes)
+    accounts = _offsets(app, routes)
+    claimed = []
+    for account_id in accounts.values():
+        item = app.queue.claim_next(account_id)
+        assert item is not None
+        claimed.append(item)
+
+    async def run_all():
+        return await asyncio.gather(
+            *(app.delivery.process(item) for item in claimed)
+        )
+
+    outcomes = asyncio.run(run_all())
+    assert sorted(outcomes) == ["needs_manager_review", "published"]
+    with app.db.session() as session:
+        from mpp.database import Delivery
+
+        statuses = sorted(row.status for row in session.query(Delivery).all())
+    assert statuses == ["needs_manager_review", "published"]
+
+
 def test_delivery_health_mirrors_onto_the_route(app, source_id):
     route = app.routes.create("سلامت", source_id=source_id)
     app.add_route_destination(route["id"], "telegram", "group", "@route-ok")
@@ -176,6 +206,24 @@ def test_destination_identifier_is_validated_by_the_engine(app, source_id):
         assert session.query(RouteDestination).count() == 0
 
 
+def test_story_is_rejected_on_platforms_without_story_support(app, source_id):
+    route = app.routes.create("استوری ناممکن", source_id=source_id)
+    for platform, external in (
+        ("telegram", "@route-group"),
+        ("rubika", "c0abcdef"),
+    ):
+        try:
+            app.add_route_destination(route["id"], platform, "story", external)
+        except ValueError as exc:
+            assert "استوری" in str(exc)
+        else:  # pragma: no cover - the validator must refuse this
+            raise AssertionError(f"{platform} story was accepted")
+    with app.db.session() as session:
+        from mpp.database import RouteDestination
+
+        assert session.query(RouteDestination).count() == 0
+
+
 def test_route_summary_and_preview(app, source_id):
     route = app.routes.create("خلاصه", source_id=source_id)
     app.add_route_destination(route["id"], "telegram", "channel", "@route-news")
@@ -188,3 +236,70 @@ def test_route_summary_and_preview(app, source_id):
     assert summary["routes"] >= 1
     assert summary["destinations"] >= 1
     assert summary["by_platform"].get("telegram", 0) >= 1
+
+
+def test_console_payload_exposes_routes_and_engine_health(app, source_id):
+    from mpp.dashboard import _console_payload
+
+    route = app.routes.create("کنسول", source_id=source_id)
+    app.add_route_destination(route["id"], "telegram", "group", "@console-group")
+
+    payload = _console_payload(app)
+    routes = payload["publish_routes"]
+    assert any(row["id"] == route["id"] for row in routes["routes"])
+    assert {row["platform"] for row in routes["engines"]} >= {
+        "telegram", "instagram", "rubika"
+    }
+    assert routes["summary"]["destinations"] >= 1
+    assert payload["route_sources"]
+
+
+def test_console_route_endpoints_create_toggle_refresh_and_delete(app, source_id):
+    import json
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from mpp.dashboard import DashboardServer
+
+    server = DashboardServer(app, host="127.0.0.1", port=0)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._handler())
+    server._server = httpd
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def post(action: str, body: dict):
+        request = urllib.request.Request(
+            f"{base}/api/console/{action}",
+            data=json.dumps(body).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "X-MPP-Token": server.token,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(request) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        created = post(
+            "route-create",
+            {"title": "console-route", "source_id": source_id},
+        )["result"]
+        route_id = int(created["id"])
+        added = post(
+            "route-destination-add",
+            {
+                "route_id": route_id,
+                "platform": "telegram",
+                "destination_type": "group",
+                "external_id": "@console-endpoint",
+            },
+        )["result"]
+        assert added["external_id"] == "@console-endpoint"
+        assert post("route-toggle", {"route_id": route_id, "enabled": False})["result"]["enabled"] is False
+        assert post("route-refresh", {})["result"]["updated"] >= 0
+        assert post("route-delete", {"route_id": route_id})["result"]["removed"] is True
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

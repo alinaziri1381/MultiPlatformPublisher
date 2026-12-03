@@ -22,6 +22,7 @@ import time
 from typing import Any
 
 from ..ai.assistant import SUPPORT_HANDLE, SUPPORT_URL, AiSettingsError
+from ..branding import DEFAULT_WELCOME
 from ..customers.payments import STATUS_PENDING_PAYMENT, ReceiptPending
 from ..customers.plans import duration_label, plan_emoji
 from ..identity import person_label
@@ -228,25 +229,46 @@ class ControlPanel:
     ) -> None:
         if self.is_admin(user_id):
             await self.admin_home(chat_id, message_id=message_id)
+            return
+        customer = self._customer_for(user_id, user)
+        if customer is None or not self._profile_complete(customer):
+            # The greeting every sub-bot sends: one banner, one HTML text with
+            # the links inside the text. A returning customer goes straight to
+            # the panel, so /start never answers with two identical greetings.
+            await self._welcome(chat_id)
+        if customer is None:
+            await self.customer_home(chat_id, user_id, message_id=message_id, user=user)
+        elif not self._profile_complete(customer):
+            await self._identity_gate(chat_id, user_id, message_id, customer)
         else:
-            customer = self._customer_for(user_id, user)
-            if customer is None:
-                await self.customer_home(chat_id, user_id, message_id=message_id, user=user)
-            elif not self._profile_complete(customer):
-                await self._identity_gate(chat_id, user_id, message_id, customer)
-            else:
-                await self.customer_home(
-                    chat_id, user_id, message_id=message_id, user=user
-                )
+            await self.customer_home(
+                chat_id, user_id, message_id=message_id, user=user
+            )
+
+    async def _welcome(self, chat_id: Any) -> None:
+        """The branded welcome, rendered by the same module the sub-bots use."""
+        await self.bot.send_welcome(
+            chat_id, DEFAULT_WELCOME, self._kb(self.WELCOME_BUTTONS)
+        )
 
     # -------------------------------------------------------- customer identity
 
-    IDENTITY_WELCOME = (
-        "👋 خوش آمدید! لطفاً جهت تکمیل ثبت‌نام، نام و اطلاعات تماس خود را وارد نمایید.\n"
-        "🔒 توجه: این اطلاعات صرفاً جهت اطمینان از اینکه شما ربات نیستید "
-        "(احراز هویت امنیتی) و همچنین ارائهٔ پشتیبانی بهتر به شما دریافت و "
-        "به صورت امن نگهداری می‌شود."
+    # The greeting itself is the branded banner (``branding.DEFAULT_WELCOME``),
+    # so these two lines are the only prompts the identity gate needs and the
+    # privacy note is said once instead of on every screen.
+    IDENTITY_ASK_NAME = "👋 برای شروع، نام و نام خانوادگی واقعی خود را بنویسید."
+    IDENTITY_ASK_PHONE = (
+        "📱 برای تکمیل ثبت‌نام، شمارهٔ تماس خود را با دکمهٔ زیر به اشتراک بگذارید.\n"
+        "🔒 این اطلاعات فقط برای اطمینان از اینکه ربات نیستید و برای پشتیبانی "
+        "بهتر دریافت و به‌صورت امن نگهداری می‌شود."
     )
+
+    # The buttons under the greeting: the welcome text already carries the
+    # channel and support links, so nothing here is a second copy of them.
+    WELCOME_BUTTONS = [
+        [{"text": "🚀 شروع و ورود به پنل", "callback_data": "cust:home"}],
+        [{"text": f"💬 پشتیبانی {SUPPORT_HANDLE}", "url": SUPPORT_URL}],
+    ]
 
     @staticmethod
     def _profile_complete(customer: dict[str, Any]) -> bool:
@@ -263,18 +285,14 @@ class ControlPanel:
         needs_name = not name or name.startswith(("@", "کاربر "))
         if needs_name:
             self._remember(user_id, kind="identity_name")
-            await self.bot.send(
-                chat_id,
-                self.IDENTITY_WELCOME + "\n\n✍️ نام و نام خانوادگی واقعی خود را بنویسید.",
-            )
+            await self.bot.send(chat_id, self.IDENTITY_ASK_NAME)
             return
         await self._request_contact(chat_id)
 
     async def _request_contact(self, chat_id: Any) -> None:
         await self.bot.send(
             chat_id,
-            self.IDENTITY_WELCOME
-            + "\n\n📱 برای تکمیل ثبت‌نام، شمارهٔ تماس خود را با دکمهٔ زیر به اشتراک بگذارید.",
+            self.IDENTITY_ASK_PHONE,
             reply_markup={
                 "keyboard": [[{
                     "text": "📱 ارسال شمارهٔ تماس من",
@@ -1707,14 +1725,16 @@ class ControlPanel:
             lines = [title, ""]
             rows = []
             for row in customers:
-                plan = row.get("plan_code") or "—"
+                plan = row.get("plan_name") or row.get("plan_code") or "بدون پلن"
+                status_fa = row.get("status_fa") or row.get("status") or "فعال"
                 if subs:
                     exp = row.get("subscription_expires_at") or "—"
-                    lines.append(f"• {row.get('name') or row.get('code')} | {plan} | {exp}")
+                    lines.append(
+                        f"• {row.get('name') or row.get('code')} | {plan} | {exp}"
+                    )
                 else:
                     lines.append(
-                        f"• {row.get('name') or row.get('code')} | {plan} | "
-                        f"{row.get('status') or 'active'}"
+                        f"• {row.get('name') or row.get('code')} | {plan} | {status_fa}"
                     )
                 rows.append([{
                     "text": f"{row.get('name') or row.get('code')} | {plan}",
@@ -1986,6 +2006,16 @@ class ControlPanel:
         target = str(receipt.get("telegram_user_id") or "").strip()
         if not target.isdigit():
             return
+        account_id = int(receipt.get("source_account_id") or 0)
+        if account_id:
+            # Bought inside a sub-bot: the decision must arrive there, because
+            # that buyer may never have opened the manager bot.
+            body, sub_keyboard = self._sub_bot_decision(receipt, approve=approve)
+            delivered = await asyncio.to_thread(
+                self.app.sub_bots.send_to, account_id, target, body, sub_keyboard
+            )
+            if delivered:
+                return
         if approve:
             text = (
                 "🎉 پرداخت شما تأیید شد و اشتراک شما فعال گردید!\n"
@@ -2010,6 +2040,28 @@ class ControlPanel:
             rows.append([{"text": "💬 پشتیبانی", "callback_data": "cust:support"}])
             keyboard = self._kb(rows)
         await self.bot.send(target, text, reply_markup=keyboard)
+
+    def _sub_bot_decision(
+        self, receipt: dict[str, Any], *, approve: bool
+    ) -> tuple[str, dict[str, Any]]:
+        """The approval/rejection as the buyer's own bot words it."""
+        if approve:
+            body = (
+                "🎉 پرداخت شما تایید شد و اشتراک فعال شد.\n"
+                "وضعیت حساب، سهمیه و ربات‌ها را از «⚙️ وضعیت حساب و "
+                "ربات‌های من» ببین."
+            )
+        else:
+            body = (
+                "❌ رسید ارسالی تایید نشد.\n"
+                "می‌توانی از «💎 تعرفه‌ها» دوباره پلن بگیری و رسید تازه بفرستی، "
+                "یا با پشتیبانی هماهنگ کنی."
+            )
+        keyboard = {"inline_keyboard": [
+            [{"text": "💎 تعرفه‌ها و خرید", "callback_data": "sb:plans"}],
+            [{"text": "💬 پشتیبانی", "url": SUPPORT_URL}],
+        ]}
+        return body, keyboard
 
     async def _apply_channel_ref(self, chat_id: Any, value: str) -> None:
         policy = self._channel_policy()
@@ -2326,10 +2378,21 @@ class ControlPanel:
             ]),
         )
 
-    async def _tunnel_view(self, chat_id: Any, message_id: Any) -> None:
-        status = await asyncio.to_thread(self.app.tunnel.status, False)
-        profiles = await asyncio.to_thread(self.app.tunnel_profiles.list_profiles)
+    TUNNEL_PAGE_SIZE = 5
+
+    async def _tunnel_view(
+        self, chat_id: Any, message_id: Any, page: int = 0
+    ) -> None:
+        status, profiles = await asyncio.to_thread(
+            lambda: (
+                self.app.tunnel.status(False),
+                self.app.tunnel_profiles.list_profiles(),
+            )
+        )
         active = next((p for p in profiles if p.get("is_active")), None)
+        pages = max(1, (len(profiles) + self.TUNNEL_PAGE_SIZE - 1) // self.TUNNEL_PAGE_SIZE)
+        page = max(0, min(int(page), pages - 1))
+        start = page * self.TUNNEL_PAGE_SIZE
         lines = [
             "🌐 شبکه، تونل و کانفیگ‌ها",
             f"هسته: {status.get('core_path') or 'یافت نشد'}",
@@ -2337,25 +2400,47 @@ class ControlPanel:
             f"لیسنر: {'✅ آماده' if status.get('listener_ready') else '⛔️ بسته'}",
             f"پروفایل فعال: {(active or {}).get('name') or '—'}",
             f"آدرس محلی: {status.get('listener') or '—'}",
+        ]
+        if active and (active.get("last_status") or "") == "error":
+            lines.append(
+                "⚠️ پروفایل فعال خطا دارد؛ با «▶️ اتصال» روی یکی از کانفیگ‌های زیر امتحان کنید."
+            )
+        lines += [
             "",
-            f"کانفیگ‌ها ({len(profiles)}):",
+            f"کانفیگ‌ها ({len(profiles)}) | صفحهٔ {page + 1} از {pages}",
+            "برای اتصال، دکمهٔ «▶️ اتصال» همان کانفیگ را بزنید.",
         ]
         rows: list[list[dict[str, Any]]] = []
         if not profiles:
             lines.append("هنوز کانفیگی ثبت نشده است.")
-        for profile in profiles[:8]:
+        for profile in profiles[start:start + self.TUNNEL_PAGE_SIZE]:
             mark = "🟢" if profile.get("is_active") else "⚪️"
+            detail = profile.get("last_error") or profile.get("last_status") or "—"
             lines.append(
                 f"{mark} #{profile['id']} | {profile['name']} | "
-                f"{profile['protocol']} | {profile.get('last_status') or '—'}"
+                f"{profile['protocol']} | {_clip(str(detail), 40)}"
             )
-            rows.append([{
-                "text": f"{mark} {profile['name']}"[:64],
-                "callback_data": f"adm:tun:p:{profile['id']}",
-            }])
+            rows.append([
+                {
+                    "text": f"▶️ اتصال #{profile['id']}",
+                    "callback_data": f"adm:tun:use:{profile['id']}",
+                },
+                {
+                    "text": f"{mark} {profile['name']}"[:28],
+                    "callback_data": f"adm:tun:p:{profile['id']}",
+                },
+            ])
+        if pages > 1:
+            nav: list[dict[str, Any]] = []
+            if page > 0:
+                nav.append({"text": "◀️ قبلی", "callback_data": f"adm:tun:pg:{page - 1}"})
+            nav.append({"text": f"{page + 1}/{pages}", "callback_data": "adm:tunnel"})
+            if page + 1 < pages:
+                nav.append({"text": "بعدی ▶️", "callback_data": f"adm:tun:pg:{page + 1}"})
+            rows.append(nav)
         rows.append([{"text": "➕ افزودن کانفیگ جدید", "callback_data": "adm:tun:add"}])
         rows.append([
-            {"text": "🔌 اتصال", "callback_data": "adm:tun:connect"},
+            {"text": "🔌 اتصال به فعال", "callback_data": "adm:tun:connect"},
             {"text": "🔴 قطع تونل", "callback_data": "adm:tun:stop"},
         ])
         rows.append([{"text": "🧪 تست اتصال", "callback_data": "adm:tun:test"}])
@@ -2365,6 +2450,39 @@ class ControlPanel:
             {"text": "🔙 بازگشت", "callback_data": "adm:home"},
         ])
         await self._show(chat_id, message_id, _clip("\n".join(lines)), self._kb(rows))
+
+    def _tunnel_task(self, coro) -> None:
+        """Run a slow tunnel action off the polling loop (keeps the bot snappy)."""
+        task = asyncio.create_task(coro)
+        jobs = getattr(self, "_tunnel_jobs", None)
+        if jobs is None:
+            jobs = self._tunnel_jobs = set()
+        jobs.add(task)
+        task.add_done_callback(jobs.discard)
+
+    async def _run_tunnel_job(
+        self, chat_id: Any, message_id: Any, work, label: str,
+        profile_id: int | None = None,
+    ) -> None:
+        try:
+            result = await asyncio.to_thread(work)
+            note = (
+                f"✅ {result}" if isinstance(result, str) and result
+                else f"✅ {label}"
+            )
+        except Exception as exc:  # noqa: BLE001 - report, never kill polling
+            note = f"⛔️ {label} انجام نشد: {str(exc)[:200]}"
+        try:
+            await self.bot.send(chat_id, note)
+        except Exception:  # noqa: BLE001 - a dead wire must not fail the task
+            log.exception("could not send the tunnel job result")
+        try:
+            if profile_id is not None:
+                await self._tunnel_profile_view(chat_id, message_id, profile_id)
+            else:
+                await self._tunnel_view(chat_id, message_id)
+        except Exception:  # noqa: BLE001 - the result was already reported
+            log.exception("could not refresh the tunnel screen")
 
     async def _tunnel_profile_view(
         self, chat_id: Any, message_id: Any, profile_id: int
@@ -2393,49 +2511,73 @@ class ControlPanel:
             ]),
         )
 
+    async def _tunnel_progress(self, chat_id: Any, message_id: Any, text: str) -> None:
+        await self._show(
+            chat_id, message_id, text,
+            self._kb([[{"text": "🔙 مدیریت کانفیگ‌ها", "callback_data": "adm:tunnel"}]]),
+        )
+
     async def _tunnel_action(self, chat_id: Any, message_id: Any, action: str) -> None:
         if action == "connect":
-            await asyncio.to_thread(self.app.tunnel_profiles.connect_active, actor="manager")
-        elif action == "stop":
+            await self._tunnel_progress(chat_id, message_id, "⏳ اتصال به کانفیگ فعال…")
+            self._tunnel_task(self._run_tunnel_job(
+                chat_id, message_id,
+                lambda: self.app.tunnel_profiles.connect_active(actor="manager"),
+                "اتصال به کانفیگ فعال",
+            ))
+            return
+        if action == "stop":
             await asyncio.to_thread(self.app.tunnel_profiles.disconnect, actor="manager")
         elif action == "test":
-            await asyncio.to_thread(self.app.tunnel_profiles.test_active, actor="manager")
+            await self._tunnel_progress(chat_id, message_id, "⏳ تست اتصال…")
+            self._tunnel_task(self._run_tunnel_job(
+                chat_id, message_id,
+                lambda: self.app.tunnel_profiles.test_active(actor="manager"),
+                "تست اتصال",
+            ))
+            return
         elif action == "add":
             await self._tunnel_view(chat_id, message_id)
+            return
+        elif action.startswith("pg:"):
+            await self._tunnel_view(chat_id, message_id, int(action[3:]))
             return
         elif action.startswith("p:"):
             await self._tunnel_profile_view(chat_id, message_id, int(action[2:]))
             return
         elif action.startswith("use:"):
             profile_id = int(action[4:])
-            try:
-                await asyncio.to_thread(
-                    self.app.tunnel_profiles.select_active, profile_id, actor="manager"
-                )
-                await asyncio.to_thread(
-                    self.app.tunnel_profiles.connect_active, actor="manager"
-                )
-            except Exception as exc:  # noqa: BLE001
-                await self.bot.send(chat_id, "⛔️ اتصال انجام نشد: " + str(exc)[:300])
-            await self._tunnel_profile_view(chat_id, message_id, profile_id)
+            await self._tunnel_progress(
+                chat_id, message_id, f"⏳ اتصال به کانفیگ #{profile_id}…"
+            )
+
+            def connect_chosen():
+                self.app.tunnel_profiles.select_active(profile_id, actor="manager")
+                return self.app.tunnel_profiles.connect_active(actor="manager")
+
+            self._tunnel_task(self._run_tunnel_job(
+                chat_id, message_id, connect_chosen,
+                f"اتصال به کانفیگ #{profile_id}", profile_id=profile_id,
+            ))
             return
         elif action.startswith("ping:"):
             profile_id = int(action[5:])
-            try:
-                payload = await asyncio.to_thread(
-                    self.app.tunnel_profiles.tester, self.app.config
-                )
+            await self._tunnel_progress(
+                chat_id, message_id, f"⏳ تست پینگ کانفیگ #{profile_id}…"
+            )
+            def ping_chosen() -> str:
+                payload = self.app.tunnel_profiles.tester(self.app.config)
                 bot = (payload or {}).get("bot_api") or {}
                 latency = bot.get("ms")
-                await self.bot.send(
-                    chat_id,
-                    ("✅ پینگ سالم: " + f"{latency} ms")
-                    if latency
-                    else "⚠️ تست ناموفق: تلگرام از این مسیر پاسخ نداد.",
+                return (
+                    f"پینگ کانفیگ #{profile_id}: {latency} ms"
+                    if latency else "تلگرام از این مسیر پاسخ نداد"
                 )
-            except Exception as exc:  # noqa: BLE001
-                await self.bot.send(chat_id, "⚠️ تست انجام نشد: " + str(exc)[:300])
-            await self._tunnel_profile_view(chat_id, message_id, profile_id)
+
+            self._tunnel_task(self._run_tunnel_job(
+                chat_id, message_id, ping_chosen,
+                f"تست کانفیگ #{profile_id}", profile_id=profile_id,
+            ))
             return
         elif action.startswith("del:"):
             profile_id = int(action[4:])

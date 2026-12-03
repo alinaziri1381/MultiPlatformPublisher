@@ -21,8 +21,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import theme, widgets
+from ..fa_labels import status_fa
 from ..identity import customer_label
+from . import theme, widgets
 from .context import StudioContext
 from .formatting import fa_int, fa_money, since, timestamp, truncate
 from .widgets import Card, KeyValue, StatCard, Table
@@ -35,6 +36,11 @@ def _button(text: str, slot, *, kind: str = "") -> QPushButton:
     button.setCursor(Qt.PointingHandCursor)
     button.clicked.connect(slot)
     return button
+
+
+def tunnel_status_fa(value) -> str:
+    """Persian label for a tunnel/last-ping status (shared table)."""
+    return status_fa(value)
 
 
 def _state_badge(ok: bool, ok_text: str, bad_text: str) -> QLabel:
@@ -889,7 +895,7 @@ class NetworkPage(BasePage):
                     str(row.get("server_host") or "—"),
                     fa_int(row.get("server_port") or 0),
                     "بله" if row.get("is_active") else "—",
-                    str(row.get("last_status") or "—"),
+                    tunnel_status_fa(row.get("last_status")),
                     f"{fa_int(row.get('last_ping_ms'))} ms" if row.get("last_ping_ms") else "—",
                 )
                 for row in (console.get("tunnels") or [])
@@ -926,8 +932,8 @@ class CustomersPage(BasePage):
                 (
                     fa_int(row.get("customer_id")),
                     truncate(customer_label(row) or "—", 30),
-                    str(row.get("plan_name") or row.get("plan_code") or "—"),
-                    str(row.get("subscription_status") or "—"),
+                    str(row.get("plan_name") or row.get("plan_code") or "بدون پلن"),
+                    str(row.get("subscription_status_fa") or row.get("subscription_status") or "—"),
                     fa_int(row.get("credit_balance")),
                     fa_int(row.get("remaining_daily_quota")),
                     fa_int(row.get("total_sent_count")),
@@ -942,7 +948,7 @@ class CustomersPage(BasePage):
                     truncate(row.get("name") or "—", 24),
                     fa_money(row.get("price_toman")),
                     f"{fa_int(row.get('duration_days'))} روز",
-                    fa_int(row.get("group_limit")),
+                    "بدون سقف" if not row.get("group_limit") else fa_int(row.get("group_limit")),
                     fa_int(row.get("daily_quota")),
                 )
                 for row in (console.get("plans") or [])
@@ -1029,9 +1035,21 @@ def _metric_label(key: str) -> str:
 
 
 # -------------------------------------------------------------------- settings
+SECTION_KEYS: tuple[tuple[str, str], ...] = (
+    ("overview", "داشبورد"),
+    ("customers", "مشتریان و تعرفه"),
+    ("bots", "ربات‌ها"),
+    ("ai", "دستیار هوشمند"),
+    ("healer", "چت عیب‌یاب"),
+    ("network", "شبکه و تونل"),
+    ("logs", "رویدادها"),
+    ("settings", "تنظیمات"),
+)
+
+
 class SettingsPage(BasePage):
     title = "تنظیمات و درباره"
-    subtitle = "مسیرهای نصب، نسخه و دسترسی سریع"
+    subtitle = "برندینگ، مسیرهای نصب و نسخه"
 
     def __init__(self, ctx: StudioContext) -> None:
         super().__init__(ctx)
@@ -1054,7 +1072,169 @@ class SettingsPage(BasePage):
             )
         )
         self.body.addWidget(about)
+
+        # ---------------------------------------------------------- branding
+        self.brand_card = Card(
+            "برندینگ و شخصی‌سازی",
+            "هر متنی که در برنامه دیده می‌شود از همین‌جا قابل تغییر است",
+        )
+        self.brand_fields: dict[str, QLineEdit] = {}
+        for key, label, hint in (
+            ("app_title", "عنوان پنجره", "مثلاً: مرکز فرمان شبکهٔ من"),
+            ("brand_name", "نام برند", "در نوار کنار و عنوان اپ دیده می‌شود"),
+            ("brand_tagline", "شعار کوتاه", "یک خط زیر نام برند"),
+            ("support_contact", "راه ارتباط با پشتیبانی", "@username یا شماره تماس"),
+            ("logo_path", "مسیر فایل لوگو", "مثلاً C:/brand/logo.png"),
+        ):
+            field = QLineEdit()
+            field.setPlaceholderText(hint)
+            self.brand_fields[key] = field
+            self.brand_card.add(widgets.label(label, "MutedSmall"))
+            self.brand_card.add(field)
+
+        self.welcome_text = QPlainTextEdit()
+        self.welcome_text.setMinimumHeight(80)
+        self.welcome_text.setPlaceholderText("متن خوش‌آمد کاربر جدید…")
+        self.brand_card.add(widgets.label("متن خوش‌آمد", "MutedSmall"))
+        self.brand_card.add(self.welcome_text)
+
+        self.brand_card.add(widgets.divider())
+        self.brand_card.add(
+            widgets.label(
+                "نام بخش‌ها در نوار کنار؛ خالی بگذارید تا نام پیش‌فرض بماند.",
+                "MutedSmall",
+            )
+        )
+        self.section_fields: dict[str, QLineEdit] = {}
+        for key, default_label in SECTION_KEYS:
+            field = QLineEdit()
+            field.setPlaceholderText(default_label)
+            self.section_fields[key] = field
+            self.brand_card.add(widgets.label(default_label, "MutedSmall"))
+            self.brand_card.add(field)
+
+        brand_actions = QHBoxLayout()
+        brand_actions.setSpacing(8)
+        self.btn_save_brand = _button(
+            "ذخیرهٔ برندینگ", self._save_branding, kind="PrimaryButton"
+        )
+        brand_actions.addWidget(self.btn_save_brand)
+        brand_actions.addWidget(
+            _button("بازگردانی پیش‌فرض", self._reset_branding, kind="NavMini")
+        )
+        brand_actions.addStretch(1)
+        self.brand_card.add_layout(brand_actions)
+        self.body.addWidget(self.brand_card)
+
+        # ---------------------------------------------- one-time Telegram app pair
+        self.cred_card = Card(
+            "شناسهٔ اپلیکیشن تلگرام (یک‌بار برای همیشه)",
+            "ورود هر مشتری فقط با شماره و کد انجام می‌شود؛ این جفت یک تنظیمِ مالک است",
+        )
+        self.cred_card.add(
+            widgets.label(
+                "جفت api_id / api_hash را یک‌بار از my.telegram.org → API development "
+                "tools بگیر و همین‌جا ذخیره کن. هش رمزنگاری‌شده ذخیره می‌شود و هیچ‌جا "
+                "نمایش داده نمی‌شود.",
+                "MutedSmall",
+            )
+        )
+        self.cred_api_id = QLineEdit()
+        self.cred_api_id.setPlaceholderText("مثلاً 12345678")
+        self.cred_api_hash = QLineEdit()
+        self.cred_api_hash.setEchoMode(QLineEdit.Password)
+        self.cred_api_hash.setPlaceholderText("api_hash (۳۲ نویسه)")
+        for title, field in (
+            ("api_id", self.cred_api_id),
+            ("api_hash", self.cred_api_hash),
+        ):
+            self.cred_card.add(widgets.label(title, "MutedSmall"))
+            self.cred_card.add(field)
+        cred_actions = QHBoxLayout()
+        cred_actions.setSpacing(8)
+        cred_actions.addWidget(
+            _button("ذخیرهٔ جفت اپلیکیشن", self._save_app_pair, kind="SuccessButton")
+        )
+        cred_actions.addStretch(1)
+        self.cred_card.add_layout(cred_actions)
+        self.kv_app_pair = KeyValue("وضعیت", "—")
+        self.cred_card.add(self.kv_app_pair)
+        self.body.addWidget(self.cred_card)
+
         self.body.addStretch(1)
+
+    def _save_app_pair(self) -> None:
+        raw_id = self.cred_api_id.text().strip()
+        api_hash = self.cred_api_hash.text().strip()
+
+        def write() -> dict[str, Any]:
+            if not raw_id and not api_hash:
+                # Nothing typed: just re-adopt whatever pair is already stored.
+                self.ctx.app.apply_stored_api_pair()
+                return {"ok": True}
+            try:
+                api_id = int(raw_id)
+            except ValueError:
+                raise ValueError("api_id باید عدد باشد.") from None
+            if api_id <= 0 or len(api_hash) < 16:
+                raise ValueError("api_id و api_hash لازم است (هش دست‌کم ۱۶ نویسه).")
+            credentials = self.ctx.app.api_credentials
+            rows = [row for row in credentials.list_credentials() if row.get("enabled")]
+            if rows:
+                credentials.update(int(rows[0]["id"]), api_id=api_id, api_hash=api_hash)
+            else:
+                credentials.add("app", api_id, api_hash)
+            self.ctx.app.apply_stored_api_pair()
+            return {"ok": True}
+
+        self.ctx.run_action("جفت اپلیکیشن تلگرام", write)
+        self.cred_api_hash.clear()
+
+    # ------------------------------------------------------------- branding IO
+    def _branding_payload(self) -> dict[str, Any]:
+        payload = {
+            key: field.text().strip()
+            for key, field in self.brand_fields.items()
+        }
+        payload["welcome_text"] = self.welcome_text.toPlainText().strip()
+        payload["section_labels"] = {
+            key: field.text().strip()
+            for key, field in self.section_fields.items()
+            if field.text().strip()
+        }
+        return payload
+
+    def _save_branding(self) -> None:
+        from .. import ui_preferences
+
+        payload = self._branding_payload()
+
+        def write() -> dict[str, Any]:
+            current = ui_preferences.load(self.ctx.app.db)
+            current.update(payload)
+            return ui_preferences.save(self.ctx.app.db, current)
+
+        self.ctx.run_action("برندینگ", write)
+
+    def _reset_branding(self) -> None:
+        from .. import ui_preferences
+
+        def write() -> dict[str, Any]:
+            current = ui_preferences.load(self.ctx.app.db)
+            current.update(
+                {
+                    "app_title": ui_preferences.DEFAULT_PREFERENCES["app_title"],
+                    "brand_name": ui_preferences.DEFAULT_PREFERENCES["brand_name"],
+                    "brand_tagline": "",
+                    "support_contact": "",
+                    "logo_path": "",
+                    "welcome_text": "",
+                    "section_labels": {},
+                }
+            )
+            return ui_preferences.save(self.ctx.app.db, current)
+
+        self.ctx.run_action("برندینگ", write)
 
     def apply(self, snapshot: dict[str, Any]) -> None:
         super().apply(snapshot)
@@ -1069,6 +1249,24 @@ class SettingsPage(BasePage):
         self.kv_config.set_value(str(getattr(config, "path", None) or "—"))
         schema = (console.get("status") or {}).get("panels") or {}
         self.kv_schema.set_value(str(schema.get("schema") or "—"))
+
+        prefs = console.get("preferences") or {}
+        for key, field in self.brand_fields.items():
+            if not field.hasFocus():
+                field.setText(str(prefs.get(key) or ""))
+        if not self.welcome_text.hasFocus():
+            self.welcome_text.setPlainText(str(prefs.get("welcome_text") or ""))
+        labels = prefs.get("section_labels") or {}
+        for key, field in self.section_fields.items():
+            if not field.hasFocus():
+                field.setText(str(labels.get(key) or ""))
+
+        telegram = getattr(getattr(self.ctx.app, "config", None), "telegram", None)
+        ready = bool(getattr(telegram, "api_id", 0) and getattr(telegram, "api_hash", ""))
+        self.kv_app_pair.set_value(
+            "✅ ثبت شده — ورود مشتری فقط با شماره و کد"
+            if ready else "⛔ ثبت نشده — ورود اکانت کار نمی‌کند"
+        )
 
 
 # ------------------------------------------------------------------------ misc

@@ -31,6 +31,7 @@ from tkinter import font as tkfont
 from typing import ClassVar
 
 from .. import sub_bots, ui_preferences
+from ..fa_labels import status_fa
 from . import viewmodels as vm
 
 log = logging.getLogger(__name__)
@@ -1154,7 +1155,8 @@ class CustomersPage(Page):
             [
                 (
                     row["delivery_id"],
-                    (row["destination"], row["status"], vm.fa_int(row["attempts"]),
+                    (row["destination"], status_fa(row["status"]),
+                     vm.fa_int(row["attempts"]),
                      row["error_code"] or "—", row["updated_fa"]),
                     "bad" if row["error_code"] else "ok",
                 )
@@ -1647,22 +1649,7 @@ class DiagnosticsPage(Page):
 
 # ------------------------------------------------------------- shared labels
 
-BOT_STATUS_FA = {
-    "active": "فعال", "unverified": "تأییدنشده", "disabled": "غیرفعال",
-    "error": "خطا", "paused": "مکث",
-}
-
-SESSION_STATUS_FA = {
-    "authorized": "مجاز", "unauthorized": "غیرمجاز", "unknown": "نامشخص",
-    "needs_login": "نیازمند ورود", "needs_relogin": "نیازمند ورود مجدد",
-    "flood_wait": "انتظار محدودیت", "error": "خطا", "disabled": "غیرفعال",
-    "active": "فعال",
-}
-
-TUNNEL_STATUS_FA = {
-    "connected": "متصل", "disconnected": "قطع", "error": "خطا",
-    "testing": "در حال تست", "unknown": "نامشخص",
-}
+# Every status label comes from mpp/fa_labels.py; no local table is kept here.
 
 MODERATION_TYPES = {
     "کلیدواژه": "keyword", "عبارت باقاعده": "regex",
@@ -1678,17 +1665,7 @@ MODERATION_SEVERITIES = {"کم": "low", "متوسط": "medium", "زیاد": "hig
 
 MODERATION_ACTIONS = {"مسدود": "block", "نگه‌داشتن برای بررسی": "hold_for_review"}
 
-HELPER_STATUS_FA = {
-    "active": "فعال", "paused": "مکث", "blocked": "مسدود",
-    "waiting": "در انتظار", "assigned": "تخصیص‌یافته", "in_progress": "در حال انجام",
-    "helper_joined": "عضو شده", "bot_add_attempted": "تلاش افزودن ربات",
-    "bot_added": "ربات افزوده شد", "verified": "تأییدشده", "failed": "ناموفق",
-    "needs_review": "نیازمند بررسی",
-}
 
-
-def fa_status(mapping: dict[str, str], value: str) -> str:
-    return mapping.get(str(value or ""), str(value or "—"))
 
 
 def apply_combo_values(combo: ttk.Combobox, variable: tk.StringVar,
@@ -1768,7 +1745,7 @@ class BotsPage(LivePage):
                     row["id"],
                     (row["label"] or "—", vm.fa_int(row["id"]),
                      "@" + row["username"] if row["username"] else "—",
-                     fa_status(BOT_STATUS_FA, row["status"]),
+                     status_fa(row["status"]),
                      "بله" if row["enabled"] else "خیر",
                      "ذخیره‌شده" if row["has_token"] else "ندارد",
                      vm.fa_int(row["destinations"]),
@@ -1976,7 +1953,7 @@ class SessionsPage(LivePage):
                     row["id"],
                     (row["label"] or "—", vm.fa_int(row["id"]),
                      row["credential"] or "—", row["tunnel"] or "سراسری",
-                     fa_status(SESSION_STATUS_FA, row["status"]),
+                     status_fa(row["status"]),
                      "بله" if row["enabled"] else "خیر",
                      Path(row["session_file"]).name if row["session_file"] else "—",
                      (row["last_error"] or "—")[:60]),
@@ -2185,7 +2162,7 @@ class TunnelsPage(LivePage):
                      vm.fa_int(row["server_port"]) if row["server_port"] else "—",
                      "بله" if row["is_active"] else "خیر",
                      "بله" if row["auto_connect"] else "خیر",
-                     fa_status(TUNNEL_STATUS_FA, row["last_status"]),
+                     status_fa(row["last_status"]),
                      f"{vm.fa_int(row['last_ping_ms'])} ms" if row["last_ping_ms"] else "—",
                      (row["last_error"] or "—")[:45]),
                     "ok" if row["last_status"] == "connected" else (
@@ -2627,7 +2604,8 @@ class ChainsPage(LivePage):
                      "بله" if row["enabled"] else "خیر",
                      f"{vm.fa_int(row['interval_minutes'])} دقیقه",
                      vm.fa_int(row["max_repetitions"]) if row["max_repetitions"] else "∞",
-                     vm.fa_int(row["repetitions_completed"]), row["status"],
+                     vm.fa_int(row["repetitions_completed"]),
+                     status_fa(row["status"]),
                      vm.fa_dt(row["next_run_at"]) if row["next_run_at"] else "—"),
                     "ok" if row["enabled"] else "muted",
                 )
@@ -2957,8 +2935,8 @@ class HelpersPage(LivePage):
         attach_scroll(tasks_inner, self.tasks_tree)
         task_buttons = tk.Frame(tasks_frame, bg=PANEL)
         task_buttons.pack(fill="x", padx=14, pady=(0, 8))
-        self.task_status = tk.StringVar(value=HELPER_STATUS_FA[HELPER_STATUSES[1]])
-        self._task_status_map = {HELPER_STATUS_FA[s]: s for s in HELPER_STATUSES}
+        self.task_status = tk.StringVar(value=status_fa(HELPER_STATUSES[1]))
+        self._task_status_map = {status_fa(s): s for s in HELPER_STATUSES}
         ttk.Combobox(
             task_buttons, textvariable=self.task_status, state="readonly", width=20,
             values=list(self._task_status_map), justify="right",
@@ -3002,7 +2980,7 @@ class HelpersPage(LivePage):
                     (row["full_name"] or row["username"] or row["telegram_user_id"],
                      vm.fa_int(row["id"]),
                      "@" + row["username"] if row["username"] else "—",
-                     fa_status(HELPER_STATUS_FA, row["status"]),
+                     status_fa(row["status"]),
                      vm.fa_int(row["completed_tasks_count"]),
                      vm.fa_int(row["active_batch_number"])),
                     "ok" if row["status"] == "active" else "muted",
@@ -3017,7 +2995,7 @@ class HelpersPage(LivePage):
                     row["id"],
                     (vm.fa_int(row["id"]), row["helper"], row["destination"],
                      vm.fa_int(row["batch_number"]),
-                     fa_status(HELPER_STATUS_FA, row["status"]),
+                     status_fa(row["status"]),
                      (row["last_error"] or "—")[:40]),
                     "ok" if row["status"] == "verified" else (
                         "bad" if row["status"] in ("failed", "needs_review") else "warn"
@@ -3395,6 +3373,26 @@ class SubBotsPage(LivePage):
         action_button(welcome_row, "♻️ متن رسمی", self._reset_welcome).pack(
             side="left", padx=4
         )
+
+        profile_box = tk.Frame(editor, bg=PANEL)
+        profile_box.pack(fill="x", padx=14, pady=(2, 4))
+        self.profile_name_var = tk.StringVar()
+        self.profile_short_var = tk.StringVar()
+        self.profile_desc_var = tk.StringVar()
+        self.profile_photo_var = tk.StringVar()
+        self.field(profile_box, "نام ربات", self.profile_name_var, 18)
+        self.field(profile_box, "Bio کوتاه", self.profile_short_var, 28)
+        action_button(
+            profile_box, "🎭 اعمال پروفایل", self._apply_profile, tone="accent"
+        ).pack(side="left", padx=4)
+        profile_photo_row = tk.Frame(editor, bg=PANEL)
+        profile_photo_row.pack(fill="x", padx=14, pady=(0, 6))
+        self.field(profile_photo_row, "دربارهٔ ربات", self.profile_desc_var, 34)
+        self.field(profile_photo_row, "عکس پروفایل (JPG)", self.profile_photo_var, 26)
+        action_button(profile_photo_row, "📷 انتخاب فایل", self._pick_photo).pack(
+            side="right", padx=4
+        )
+
         self.commands_var = tk.StringVar()
         commands_row = tk.Frame(editor, bg=PANEL)
         commands_row.pack(fill="x", padx=14, pady=4)
@@ -3513,6 +3511,13 @@ class SubBotsPage(LivePage):
         self._shown = int(account_id)
         self.welcome_text.delete("1.0", "end")
         self.welcome_text.insert("1.0", str(config.get("welcome") or ""))
+        profile = config.get("profile")
+        if not isinstance(profile, dict) or not profile:
+            profile = sub_bots.DEFAULT_PROFILE
+        self.profile_name_var.set(str(profile.get("name") or ""))
+        self.profile_short_var.set(str(profile.get("short") or ""))
+        self.profile_desc_var.set(str(profile.get("description") or ""))
+        self.profile_photo_var.set(str(profile.get("photo") or ""))
         self.commands_var.set(
             ", ".join(
                 "/" + str(item.get("command") or "")
@@ -3531,6 +3536,36 @@ class SubBotsPage(LivePage):
         """Put the official welcome text back into the editor field."""
         self.welcome_text.delete("1.0", "end")
         self.welcome_text.insert("1.0", sub_bots.DEFAULT_WELCOME)
+
+    def _pick_photo(self) -> None:
+        path = filedialog.askopenfilename(
+            title="عکس پروفایل ربات (JPG)",
+            filetypes=[("JPEG", "*.jpg *.jpeg"), ("همهٔ فایل‌ها", "*.*")],
+        )
+        if path:
+            self.profile_photo_var.set(path)
+
+    def _profile_payload(self) -> dict:
+        return {
+            "name": self.profile_name_var.get().strip(),
+            "short": self.profile_short_var.get().strip(),
+            "description": self.profile_desc_var.get().strip(),
+            "photo": self.profile_photo_var.get().strip(),
+        }
+
+    def _apply_profile(self) -> None:
+        """Save the profile text/photo, then write it onto the bot itself."""
+        if self._config is None or self._account_id is None:
+            return self.shell.set_status("ابتدا یک ربات را انتخاب کنید.", "warn")
+        self._config["profile"] = self._profile_payload()
+        account_id = self._account_id
+        payload = json.loads(json.dumps(self._config, ensure_ascii=False))
+
+        def work():
+            self.app.sub_bots.save(account_id, payload)
+            return self.app.sub_bots.apply_profile(account_id)
+
+        self.run("اعمال پروفایل ربات", work, done=lambda _result: self.refresh())
 
     def _sync_branding(self) -> None:
         """Move every stored sub-bot to the official welcome and menu."""
@@ -3758,6 +3793,7 @@ class SubBotsPage(LivePage):
         if commands:
             self._config["commands"] = commands
         account_id = self._account_id
+        self._config["profile"] = self._profile_payload()
         payload = json.loads(json.dumps(self._config, ensure_ascii=False))
         self.run(
             "ذخیره و انتشار ربات",
@@ -4949,6 +4985,11 @@ class PublishRoutesPage(LivePage):
              if label == self.dest_type_var.get()),
             "channel",
         )
+        if platform != "instagram" and dest_type == "story":
+            return self.shell.set_status(
+                "این پلتفرم استوری ندارد؛ برای تلگرام/روبیکا گروه یا کانال انتخاب کنید.",
+                "warn",
+            )
         title = self.dest_title_var.get().strip()
         self.external_var.set("")
         self.dest_title_var.set("")

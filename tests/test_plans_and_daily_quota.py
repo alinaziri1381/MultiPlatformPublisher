@@ -422,3 +422,14 @@ def test_owner_can_change_or_lift_the_daily_quota(app):
     assert row["daily_limit"] == 0
     assert row["daily_remaining"] is None
     assert row["daily_exhausted"] is False
+
+
+def test_overview_returns_persian_plan_name_and_status(app):
+    """Panels show the plan's owner-facing Persian name, never the raw code."""
+    app.customers.create_customer("fa-plan", display_name="علی", plan_code="unlimited")
+    row = next(r for r in app.customers.list_overview() if r["code"] == "fa-plan")
+    assert row["plan_name"] == "نامحدود"
+    assert row["subscription_status_fa"] == "فعال"
+    assert "plan_name_fa" not in row
+    for item in app.customers.list_customers() + [app.customers.get_customer(row["customer_id"])]:
+        assert item["plan_name"] == "نامحدود"

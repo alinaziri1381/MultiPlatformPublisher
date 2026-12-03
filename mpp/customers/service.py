@@ -41,7 +41,6 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from ..database.clock import utcnow
-from ..identity import customer_label
 from ..database.models import (
     AuditLog,
     CreditTransaction,
@@ -49,7 +48,10 @@ from ..database.models import (
     CustomerDestination,
     Delivery,
     Destination,
+    SubscriptionPlan,
 )
+from ..fa_labels import STATUS_FA
+from ..identity import customer_label
 from .gate import (
     DAILY_EXHAUSTED_MESSAGE_FA,
     DAILY_RESET_HINT_FA,
@@ -68,11 +70,6 @@ CREDIT_UNIT_FA = "هر ارسال موفق به یک گروه = ۱ اعتبار"
 LOW_CREDIT_THRESHOLD = 10
 LOW_DAYS_THRESHOLD = 10
 
-STATUS_FA = {
-    "active": "فعال",
-    "suspended": "غیرفعال",
-    "pending_payment": "در انتظار پرداخت",
-}
 KIND_FA = {
     "credit": "افزایش اعتبار",
     "debit": "کسر ارسال",
@@ -180,15 +177,27 @@ class CustomerService:
             for row in rows
         }
 
+    @staticmethod
+    def _plan_names(session: Session) -> dict[str, str]:
+        """code → owner-visible plan name (Persian, editable in the panel)."""
+        return {
+            str(row.code): str(row.name or row.code)
+            for row in session.query(SubscriptionPlan).all()
+        }
+
     def list_customers(self) -> list[dict[str, Any]]:
         with self.db.session() as session:
             stats = self._delivery_stats(session)
             groups = self._destination_counts(session)
+            plans = self._plan_names(session)
             customers = session.query(Customer).order_by(Customer.id).all()
-            return [
+            rows = [
                 self._row(customer, stats.get(int(customer.id)), groups.get(int(customer.id), 0))
                 for customer in customers
             ]
+            for row in rows:
+                row["plan_name"] = plans.get(row["plan_code"], row["plan_code"])
+            return rows
 
     def get_customer(self, customer_id: int) -> dict[str, Any] | None:
         with self.db.session() as session:
@@ -199,6 +208,9 @@ class CustomerService:
                 customer,
                 self._delivery_stats(session).get(customer_id),
                 self._destination_counts(session).get(customer_id, 0),
+            )
+            row["plan_name"] = self._plan_names(session).get(
+                row["plan_code"], row["plan_code"]
             )
             row["destinations"] = self._customer_destinations(session, customer.id)
             return row
@@ -1051,13 +1063,13 @@ class CustomerService:
             "telegram_user_id": row.get("telegram_user_id") or "",
             "telegram_username": row.get("telegram_username") or "",
             "phone_number": row.get("phone_number") or "",
-            "phone_number": row.get("phone_number") or "",
             "source_channel_ref": row.get("source_channel_ref") or "",
             "source_channel_status": row.get("source_channel_status") or "",
             "onboarding_required": bool(row.get("onboarding_required")),
             "plan_code": row["plan_code"],
-            "plan_name": row["plan_code"],
+            "plan_name": row.get("plan_name") or row["plan_code"],
             "subscription_status": row["status"],
+            "subscription_status_fa": row.get("status_fa") or row["status"],
             "expiration_date": row.get("subscription_expires_at"),
             "credit_balance": row["balance"],
             "total_sent_count": int(row.get("total_sent_count") or 0),

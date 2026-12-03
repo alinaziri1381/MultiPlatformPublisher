@@ -105,6 +105,14 @@ store_dir = "config/proxy"
 [instagram]
 enabled = false
 allow_external_staging_url = false
+# Official Graph API publishing. Prefer environment variables for secrets:
+#   MPP_INSTAGRAM_TOKEN, MPP_INSTAGRAM_USER_ID
+# access_token = ""
+# ig_user_id = ""
+# graph_base = "https://graph.facebook.com"
+# graph_version = "v21.0"
+# Public CDN/S3 prefix that mirrors data/media; empty keeps Zero External Staging.
+# staging_base_url = ""
 
 [bale]
 enabled = false

@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MultiPlatformPublisher — فورواردر هوشمند تلگرام (بدون اکانت شخصی)</title>
+<meta name="description" content="سامانهٔ محلی و مقیاس‌پذیر برای پایش کانال مبدأ و فوروارد خودکار پیام‌های دارای 📞 به گروه‌های مقصد — فقط با Bot API، بدون Telethon، api_id/api_hash یا Session." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --bg:#0b0f1a; --bg2:#11172a; --card:#151c33; --card2:#1b2342;
+    --fg:#eaf0ff; --muted:#9aa7c7; --dim:#6b7899;
+    --accent:#6ea8fe; --accent2:#a78bfa; --good:#34d399; --warn:#fbbf24;
+    --border:rgba(255,255,255,.08); --glow:rgba(110,168,254,.25);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:'Vazirmatn',system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;
+    background:radial-gradient(1200px 600px at 80% -10%, rgba(167,139,250,.18), transparent 60%),
+               radial-gradient(900px 500px at 10% 10%, rgba(110,168,254,.15), transparent 60%),
+               var(--bg);
+    color:var(--fg); line-height:1.85; overflow-x:hidden;
+  }
+  a{color:var(--accent); text-decoration:none}
+  a:hover{text-decoration:underline}
+  .container{max-width:1180px;margin:0 auto;padding:0 24px}
+  /* nav */
+  nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(12px);
+      background:rgba(11,15,26,.7);border-bottom:1px solid var(--border)}
+  nav .inner{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;max-width:1180px;margin:0 auto}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px}
+  .brand .dot{width:12px;height:12px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 0 18px var(--glow)}
+  .navlinks{display:flex;gap:22px;align-items:center}
+  .navlinks a{color:var(--muted);font-size:14px}
+  .navlinks a:hover{color:var(--fg);text-decoration:none}
+  .btn{display:inline-flex;align-items:center;gap:8px;padding:11px 20px;border-radius:12px;font-weight:600;font-size:14px;border:1px solid var(--border);cursor:pointer;transition:.2s}
+  .btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#0b0f1a;border:none;box-shadow:0 8px 30px var(--glow)}
+  .btn.primary:hover{transform:translateY(-2px);box-shadow:0 12px 40px var(--glow)}
+  .btn.ghost{background:rgba(255,255,255,.04);color:var(--fg)}
+  .btn.ghost:hover{background:rgba(255,255,255,.08)}
+  /* hero */
+  .hero{padding:70px 0 50px;text-align:center;position:relative}
+  .hero h1{font-size:clamp(30px,5vw,56px);font-weight:900;line-height:1.25;margin:0 0 18px}
+  .grad{background:linear-gradient(120deg,var(--accent),var(--accent2),var(--good));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero p{color:var(--muted);font-size:clamp(16px,2vw,20px);max-width:780px;margin:0 auto 28px}
+  .hero .cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:40px}
+  .badges{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:10px}
+  .badge{font-size:12px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--muted)}
+  .badge.good{color:var(--good);border-color:rgba(52,211,153,.3)}
+  /* mockup */
+  .mock{margin:40px auto 0;max-width:920px;border-radius:20px;overflow:hidden;border:1px solid var(--border);
+        background:linear-gradient(180deg,var(--card),var(--bg2));box-shadow:0 30px 80px rgba(0,0,0,.5);position:relative}
+  .mock .bar{display:flex;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border);background:rgba(0,0,0,.25)}
+  .mock .bar span{width:12px;height:12px;border-radius:50%;background:#ff5f57}
+  .mock .bar span:nth-child(2){background:#febc2e}
+  .mock .bar span:nth-child(3){background:#28c840}
+  .mock .body{padding:28px;display:grid;grid-template-columns:1.1fr 1fr;gap:24px}
+  @media(max-width:760px){.mock .body{grid-template-columns:1fr}}
+  .panel{background:var(--card2);border:1px solid var(--border);border-radius:14px;padding:16px}
+  .panel h4{margin:0 0 10px;font-size:13px;color:var(--muted)}
+  .msg{background:rgba(110,168,254,.1);border:1px solid rgba(110,168,254,.25);border-radius:12px;padding:12px;margin-bottom:10px;font-size:13px}
+  .msg .from{color:var(--accent);font-weight:600;font-size:12px;margin-bottom:4px}
+  .msg .arrow{color:var(--good);font-weight:700}
+  .statrow{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
+  .stat{background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:10px;padding:10px;text-align:center}
+  .stat .n{font-size:20px;font-weight:800;color:var(--accent)}
+  .stat .l{font-size:11px;color:var(--muted)}
+  /* sections */
+  section{padding:70px 0}
+  .section-title{text-align:center;margin-bottom:44px}
+  .section-title h2{font-size:clamp(24px,3.5vw,38px);font-weight:800;margin:0 0 10px}
+  .section-title p{color:var(--muted);max-width:640px;margin:0 auto;font-size:16px}
+  /* features */
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+  .feat{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:22px;transition:.2s}
+  .feat:hover{transform:translateY(-4px);border-color:rgba(110,168,254,.3);box-shadow:0 12px 40px rgba(0,0,0,.3)}
+  .feat .icon{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:22px;margin-bottom:12px;background:linear-gradient(135deg,rgba(110,168,254,.2),rgba(167,139,250,.2));border:1px solid var(--border)}
+  .feat h3{margin:0 0 6px;font-size:17px;font-weight:700}
+  .feat p{margin:0;color:var(--muted);font-size:14px}
+  /* steps */
+  .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;counter-reset:step}
+  .step{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:22px;position:relative}
+  .step .num{position:absolute;top:-14px;right:18px;width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#0b0f1a;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:14px;box-shadow:0 4px 14px var(--glow)}
+  .step h3{margin:8px 0 6px;font-size:16px}
+  .step p{margin:0;color:var(--muted);font-size:14px}
+  /* install */
+  .install{background:var(--card);border:1px solid var(--border);border-radius:18px;padding:28px}
+  .code{background:#070a14;border:1px solid var(--border);border-radius:12px;padding:16px;font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#cfe3ff;overflow-x:auto;direction:ltr;text-align:left;white-space:pre}
+  .code .c{color:var(--dim)}
+  /* compare */
+  .compare{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media(max-width:760px){.compare{grid-template-columns:1fr}}
+  .col{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:22px}
+  .col.bad{border-color:rgba(251,191,36,.25)}
+  .col.good{border-color:rgba(52,211,153,.3);background:linear-gradient(180deg,rgba(52,211,153,.06),var(--card))}
+  .col h3{margin:0 0 12px;font-size:17px}
+  .col ul{margin:0;padding:0;list-style:none}
+  .col li{padding:6px 0;font-size:14px;color:var(--muted);display:flex;gap:8px}
+  .col li::before{content:"•";color:var(--dim)}
+  .col.good li::before{content:"✓";color:var(--good);font-weight:700}
+  .col.bad li::before{content:"✗";color:#f87171;font-weight:700}
+  /* faq */
+  details{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin-bottom:10px}
+  details summary{cursor:pointer;font-weight:600;font-size:15px;list-style:none}
+  details summary::-webkit-details-marker{display:none}
+  details summary::before{content:"▸ ";color:var(--accent)}
+  details[open] summary::before{content:"▾ "}
+  details p{color:var(--muted);margin:10px 0 0;font-size:14px}
+  /* footer */
+  footer{border-top:1px solid var(--border);padding:40px 0 20px;color:var(--muted);font-size:13px}
+  footer .inner{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px}
+  .social{display:flex;gap:10px}
+  .social a{width:36px;height:36px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;color:var(--muted)}
+  .social a:hover{color:var(--fg);background:rgba(255,255,255,.1)}
+  .heart{color:#f87171}
+  @media(max-width:600px){.navlinks{display:none}}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="inner">
+    <div class="brand"><span class="dot"></span>MultiPlatformPublisher</div>
+    <div class="navlinks">
+      <a href="#features">قابلیت‌ها</a>
+      <a href="#how">نحوهٔ کار</a>
+      <a href="#install">نصب</a>
+      <a href="#faq">پرسش‌ها</a>
+      <a href="https://github.com/" class="btn ghost" style="padding:8px 14px">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<section class="hero">
+  <div class="container">
+    <div class="badges">
+      <span class="badge good">✓ بدون Telethon</span>
+      <span class="badge good">✓ بدون api_id / api_hash</span>
+      <span class="badge good">✓ بدون Session</span>
+      <span class="badge">Local-First</span>
+      <span class="badge">Windows 10/11</span>
+    </div>
+    <h1>فورواردر هوشمند تلگرام<br/><span class="grad">فقط با Bot API — بدون اکانت شخصی</span></h1>
+    <p>پایش کانال مبدأ با یک ربات Bot API و فوروارد خودکار پیام‌های دارای 📞 به همهٔ گروه‌های مقصد فعال. مدیر هم Collector است و هم Publisher؛ محتوای اصلی با Forward تلگرام و بدون بازسازی دستی حفظ می‌شود.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">⬇️ دانلود و نصب</a>
+      <a class="btn ghost" href="https://github.com/" target="_blank" rel="noopener">⭐ ستاره در GitHub</a>
+    </div>
+
+    <div class="mock">
+      <div class="bar"><span></span><span></span><span></span></div>
+      <div class="body">
+        <div class="panel">
+          <h4>کانال مبدأ</h4>
+          <div class="msg"><div class="from">@source_channel</div>📞 ۰۹۱۲xxxxxxx — فروش خودرو… <span class="arrow">➜ فوروارد شد</span></div>
+          <div class="msg"><div class="from">@source_channel</div>خبر بدون شماره → نادیده گرفته شد</div>
+          <div class="statrow">
+            <div class="stat"><div class="n">۱۲</div><div class="l">گروه مقصد</div></div>
+            <div class="stat"><div class="n">۳</div><div class="l">اکانت</div></div>
+            <div class="stat"><div class="n">۱۰۰٪</div><div class="l">Dedup</div></div>
+          </div>
+        </div>
+        <div class="panel">
+          <h4>وضعیت انتشار</h4>
+          <div class="msg"><div class="from">گروه A</div>✅ published</div>
+          <div class="msg"><div class="from">گروه B</div>✅ published</div>
+          <div class="msg"><div class="from">گروه C</div>⏳ FloodWait (فقط این اکانت)</div>
+          <div class="statrow">
+            <div class="stat"><div class="n">SHA-256</div><div class="l">Dedup</div></div>
+            <div class="stat"><div class="n">429</div><div class="l">Isolated</div></div>
+            <div class="stat"><div class="n">0</div><div class="l">تکرار</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="container">
+    <div class="section-title">
+      <h2>قابلیت‌های کلیدی</h2>
+      <p>همه‌چیز محلی، قطعی و قابل‌ردیابی — بدون هیچ وابستگی خارجی.</p>
+    </div>
+    <div class="grid">
+      <div class="feat"><div class="icon">🤖</div><h3>فقط Bot API</h3><p>ربات ادمین کانال، channel_post را با Long Polling می‌گیرد. هیچ حساب شخصی، Telethon، api_id/api_hash یا Session لازم نیست.</p></div>
+      <div class="feat"><div class="icon">📞</div><h3>فیلتر 📞</h3><p>انتشار فقط برای پیام‌های دارای 📞 در متن یا کپشن. بقیهٔ پیام‌ها نادیده گرفته می‌شوند.</p></div>
+      <div class="feat"><div class="icon">🛡️</div><h3>Strict Formatter</h3><p>Forward اصلی متن/کپشن/فرمت/رسانه/آلبوم را حفظ می‌کند. بدون بازنویسی AI، بدون کوتاه‌سازی خاموش.</p></div>
+      <div class="feat"><div class="icon">💾</div><h3>Local-First & Dedup</h3><p>تمام رسانه‌ها با Dedup مبتنی بر SHA-256 روی دیسک محلی ذخیره می‌شوند. هیچ فایل یا لینک توکن به بیرون باز نمی‌شود.</p></div>
+      <div class="feat"><div class="icon">⚡</div><h3>Account-Scoped FloodWait</h3><p>هر مقصد به یک اکانت اختصاصی متصل است. خطای 429 FloodWait فقط صف همان اکانت را متوقف می‌کند.</p></div>
+      <div class="feat"><div class="icon">🔒</div><h3>ایمنی unknown_result</h3><p>وضعیت unknown_result هرگز خودکار تکرار نمی‌شود؛ تعیین تکلیف فقط با تصمیم صریح مدیر و ثبت در AuditLog.</p></div>
+      <div class="feat"><div class="icon">🧾</div><h3>خرید درون‌باتی</h3><p>پلن‌ها، رسید پرداخت، تأیید/رد توسط مدیر و فعال‌سازی اشتراک — همه داخل ربات، بدون پیام‌دادن به پشتیبانی.</p></div>
+      <div class="feat"><div class="icon">🤝</div><h3>زیرمجموعه (Helper)</h3><p>هر ربات زیرمجموعهٔ خود را جذب می‌کند و کد تبلیغاتی می‌دهد. رشد ارگانیک و قانونی.</p></div>
+      <div class="feat"><div class="icon">📊</div><h3>داشبورد وب</h3><p>پنل مدیریت برای ربات‌ها، مقاصد، صف، سهمیه، تونل‌ها و گزارش‌ها — روی localhost، بدون اکسپوز عمومی.</p></div>
+      <div class="feat"><div class="icon">🌐</div><h3>تونل‌ها</h3><p>پشتیبانی از پروفایل‌های VLESS/VMess/Trojan با تست اتصال و صفحه‌بندی.</p></div>
+      <div class="feat"><div class="icon">🤖</div><h3>دستیار AI</h3><p>دستیار پشتیبانی با Freebuff API (OpenAI-compatible) — کلید در سمت سرور، هرگز به مرورگر نمی‌رود.</p></div>
+      <div class="feat"><div class="icon">🔒</div><h3>عضویت اجباری</h3><p>کانال عضویت اجباری برای همهٔ ورودی‌های مشتری، با بررسی عضویت و کش.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="container">
+    <div class="section-title">
+      <h2>نحوهٔ کار</h2>
+      <p>در چهار گام ساده از کانال مبدأ تا انتشار در گروه‌ها.</p>
+    </div>
+    <div class="steps">
+      <div class="step"><div class="num">1</div><h3>ثبت کانال مبدأ</h3><p>ربات را در کانال مبدأ ادمین کنید و کانال را ثبت کنید تا پست‌هایش خوانده شود.</p></div>
+      <div class="step"><div class="num">2</div><h3>افزودن گروه‌های مقصد</h3><p>لینک گروه‌ها را اضافه کنید و ربات را در آن‌ها ادمین کنید. یک ربات نمی‌تواند خودش عضو گروه شود.</p></div>
+      <div class="step"><div class="num">3</div><h3>پایش و فوروارد</h3><p>ربات channel_post را با Long Polling می‌گیرد، پیام‌های دارای 📞 را Dedup می‌کند و به مقاصد اختصاصی فوروارد می‌کند.</p></div>
+      <div class="step"><div class="num">4</div><h3>نظارت و گزارش</h3><p>وضعیت هر انتشار، سهمیهٔ روزانه، پلن و ربات‌ها را از پنل مدیر یا داشبورد وب ببینید.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="container">
+    <div class="section-title">
+      <h2>چرا نه Telethon؟</h2>
+      <p>مقایسه با ربات‌های مبتنی بر اکانت شخصی.</p>
+    </div>
+    <div class="compare">
+      <div class="col bad">
+        <h3>❌ روش مبتنی بر اکانت شخصی</h3>
+        <ul>
+          <li>نیاز به api_id / api_hash از my.telegram.org</li>
+          <li>Session و شمارهٔ موبایل واقعی</li>
+          <li>خطر بن شدن حساب</li>
+          <li>پیچیدگی توزیع و نگهداری</li>
+          <li>عدم تطابق با قوانین تلگرام</li>
+        </ul>
+      </div>
+      <div class="col good">
+        <h3>✅ MultiPlatformPublisher</h3>
+        <ul>
+          <li>فقط Bot API — بدون اکانت شخصی</li>
+          <li>بدون Session، بدون شمارهٔ موبایل</li>
+          <li>اجرا روی Windows بدون WSL/Docker</li>
+          <li>Local-First: داده‌ها روی دیسک شما</li>
+          <li>ردیابی کامل در AuditLog</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="container">
+    <div class="section-title">
+      <h2>نصب و راه‌اندازی</h2>
+      <p>در چند دقیقه روی Windows 10/11.</p>
+    </div>
+    <div class="install">
+      <div class="code"><span class="c"># 1) کلون</span>
+git clone https://github.com/your-username/MultiPlatformPublisher.git
+cd MultiPlatformPublisher
+
+<span class="c"># 2) محیط مجازی و وابستگی‌ها</span>
+python -m venv .venv
+.venv\Scripts\activate
+pip install -e .
+
+<span class="c"># 3) پیکربندی</span>
+copy config\settings.example.toml config\settings.toml
+<span class="c"># توکن بات را در settings.toml یا .env قرار دهید</span>
+
+<span class="c"># 4) راه‌اندازی</span>
+mpp init
+mpp run</div>
+      <div style="margin-top:18px;display:flex;gap:12px;flex-wrap:wrap">
+        <a class="btn primary" href="#">⬇️ دانلود Windows (.exe)</a>
+        <a class="btn ghost" href="https://github.com/" target="_blank" rel="noopener">مشاهده در GitHub</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="container">
+    <div class="section-title">
+      <h2>پرسش‌های پرتکرار</h2>
+    </div>
+    <details open>
+      <summary>آیا به api_id/api_hash نیاز دارم؟</summary>
+      <p>خیر. در حالت bot-only همه‌چیز با توکن BotFather کار می‌کند. اعتبارنامهٔ API فقط برای اتصال اکانت شخصی (اختیاری) لازم است.</p>
+    </details>
+    <details>
+      <summary>رسانه‌ها کجا ذخیره می‌شوند؟</summary>
+      <p>روی دیسک محلی شما (data/) با Dedup مبتنی بر SHA-256. هیچ چیز به سرور خارجی ارسال نمی‌شود.</p>
+    </details>
+    <details>
+      <summary>اگر یک انتشار unknown_result شود چه می‌شود؟</summary>
+      <p>هرگز خودکار تکرار نمی‌شود. مدیر باید صریحاً تصمیم بگیرد (resolve-unknown) و در AuditLog ثبت می‌گردد.</p>
+    </details>
+    <details>
+      <summary>آیا روی Linux/macOS هم کار می‌کند؟</summary>
+      <p>برای توسعه بله. بستهٔ نصبی Windows (.exe) برای کاربران نهایی Windows 10/11 طراحی شده است.</p>
+    </details>
+    <details>
+      <summary>چطور زیرمجموعه (Helper) جذب کنم؟</summary>
+      <p>هر ربات دکمهٔ «🤝 همکاری با ما» دارد که کد تبلیغاتی می‌دهد. کاربران دوستان خود را دعوت می‌کنند و پاداش می‌گیرند.</p>
+    </details>
+  </div>
+</section>
+
+<footer>
+  <div class="container">
+    <div class="inner">
+      <div>
+        <div class="brand" style="margin-bottom:8px"><span class="dot"></span>MultiPlatformPublisher</div>
+        <div>سامانهٔ محلی فوروارد هوشمند تلگرام — Local-First, Zero External Staging.</div>
+        <div style="margin-top:8px">ساخته شده با <span class="heart">♥</span> برای جامعهٔ فارسی‌زبان.</div>
+      </div>
+      <div class="social">
+        <a href="https://github.com/" title="GitHub" aria-label="GitHub">GH</a>
+        <a href="#" title="Telegram" aria-label="Telegram">TG</a>
+        <a href="#" title="Docs" aria-label="Docs">Docs</a>
+      </div>
+    </div>
+    <div style="margin-top:20px;text-align:center;color:var(--dim);font-size:12px">
+      © 2026 MultiPlatformPublisher. تمامی حقوق محفوظ است.
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

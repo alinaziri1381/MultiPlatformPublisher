@@ -25,9 +25,12 @@ def _texts(sent):
 def test_non_admin_start_has_no_admin_button_or_message(app):
     bot = _bot(app)
     _message(bot, CUSTOMER, "/start")
-    callbacks = [b.get("callback_data") or "" for b in _flat(bot.sent[-1][2])]
-    assert not any(item.startswith("adm:") for item in callbacks)
-    assert not any("مدیریت" in button["text"] for button in _flat(bot.sent[-1][2]))
+    buttons = [button for item in bot.sent for button in _flat(item[2])]
+    assert not any(
+        (button.get("callback_data") or "").startswith("adm:")
+        for button in buttons
+    )
+    assert not any("مدیریت" in button["text"] for button in buttons)
 
 
 def test_non_admin_admin_callback_is_an_alert_and_changes_nothing(app):

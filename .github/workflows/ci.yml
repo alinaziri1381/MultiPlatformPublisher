@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows · compileall + ruff + pytest
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements.txt
+
+      - name: Install the package and the test/lint tools
+        # Pillow and openpyxl are optional extras that some tests import
+        # directly, so the runner installs them to keep the suite unchanged.
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+          python -m pip install Pillow openpyxl
+
+      - name: Byte-compile mpp and tests
+        run: python -m compileall -q mpp tests
+
+      - name: Lint with ruff
+        run: python -m ruff check .
+
+      - name: Run the test suite
+        run: python -m pytest tests -q

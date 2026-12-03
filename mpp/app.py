@@ -61,6 +61,7 @@ from .database import (
     Source,
 )
 from .database.clock import utcnow
+from .fa_labels import STATUS_FA
 from .logging_setup import configure_logging
 from .media import MediaStorage, TempManager
 from .moderation import ModerationEngine
@@ -112,17 +113,9 @@ METRIC_LABELS_FA: dict[str, str] = {
     "destination_access_denied": "دسترسی رد شد",
 }
 
-# Delivery states, in plain Persian for the panel and the CLI.
-STATUS_LABELS_FA: dict[str, str] = {
-    "pending": "در نوبت ارسال",
-    "publishing": "در حال ارسال",
-    "published": "ارسال موفق",
-    "failed": "ناموفق",
-    "needs_manager_review": "منتظر بررسی مدیر",
-    "expired_in_review": "منقضی‌شده در صف بررسی",
-    "unknown_result": "نتیجهٔ نامشخص",
-    "stopped": "متوقف‌شده",
-}
+# Delivery states, in plain Persian for the panel and the CLI: the one shared
+# table (mpp/fa_labels.py), so the console, the panel and the CLI agree.
+STATUS_LABELS_FA = STATUS_FA
 
 # Why a delivery was held, in the words an operator reads. Codes that are not
 # in this map fall back to the raw engine text.
@@ -208,7 +201,7 @@ class App:
         self.adapters = build_adapters(config, self.crypto, self.db, bot_token=bot_token)
         # Uniform publication engines (Telegram / Instagram / Rubika). The
         # contract is platform-neutral, so a future platform is a registry
-        # entry, not a change here.
+        # entry, not a change here. Each engine reuses the legacy sender.
         self.platform_engines = build_platform_adapters(config, self.adapters)
         self.metrics = Metrics(self.db)
         self.content = ContentEngine(self.db, self.storage, metrics=self.metrics)
@@ -314,6 +307,7 @@ class App:
             kill_switch=self._kill_switch, rate_limiter=self.rate_limiter,
             on_published=self._on_delivery_published,
             moderation=self.moderation, customers=self.customers,
+            routes=self.routes,
         )
         self.scheduler = Scheduler(
             self.db, self.queue, self.delivery, config.scheduler,
@@ -700,7 +694,8 @@ class App:
         for name in sorted(self.platform_engines):
             engine = self.platform_engines[name]
             try:
-                rows.append(engine.get_health().as_dict())
+                health = engine.get_health()
+                rows.append(health.as_dict())
             except Exception as exc:  # noqa: BLE001 - one engine must not blank the panel
                 rows.append(
                     {
@@ -726,6 +721,14 @@ class App:
         if engine is not None and not engine.validate_destination(external_id):
             raise ValueError(
                 f"شناسهٔ مقصد برای {platform} معتبر نیست: {external_id}"
+            )
+        if (
+            str(destination_type or "").strip().lower() == "story"
+            and engine is not None
+            and not bool(getattr(engine, "supports_story", False))
+        ):
+            raise ValueError(
+                f"پلتفرم {platform} استوری ندارد؛ کانال یا گروه انتخاب کنید"
             )
         return self.routes.add_destination(
             int(route_id), platform, destination_type, external_id,

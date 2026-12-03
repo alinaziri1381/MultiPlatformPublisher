@@ -150,7 +150,7 @@ def _bot(app):
     sent: list[str] = []
     answered: list[str] = []
 
-    async def fake_send(chat_id, text, reply_markup=None):
+    async def fake_send(chat_id, text, reply_markup=None, parse_mode=None):
         sent.append(text)
 
     async def fake_answer(callback_id, text):

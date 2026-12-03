@@ -173,7 +173,7 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
   <aside class="sidebar">
     <div class="brand">
       <img src="/assets/logo.png" alt="MPP">
-      <div><b>MPP v3</b><span>OPS CONSOLE</span></div>
+      <div><b id="brandName">MPP v3</b><span id="brandTagline">OPS CONSOLE</span></div>
     </div>
     <nav class="nav" id="nav">
       <button data-pane="overview" class="active"><span>داشبورد فرماندهی</span><span class="n">01</span></button>
@@ -679,11 +679,18 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
           <div class="body">
             <form class="form" data-form="route-add">
               <div class="field"><label>عنوان مسیر</label><input type="text" name="title" placeholder="خبر کانال به سه پلتفرم" autocomplete="off"></div>
-              <div class="field"><label>کانال مبدأ (@name یا -100…)</label><input type="text" name="source_channel" required autocomplete="off"></div>
+              <div class="field"><label>کانال مبدأ (@name یا -100…)</label><input type="text" name="source_channel" list="routeSourceList" required autocomplete="off"><datalist id="routeSourceList"></datalist></div>
               <div class="field"><label>نوع انتشار</label><select name="publication_type"><option value="channel_post">پست کانال</option><option value="story">استوری</option></select></div>
               <div class="field"><label>مشترک (اختیاری)</label><select id="routeCustomer" name="customer_id"></select></div>
               <button class="btn primary" type="submit">ساخت مسیر</button>
             </form>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="head"><b>مقصدهای موجود (تیک بزن)</b><span class="note">افزودن گروهی به مسیر انتخاب‌شده</span></div>
+          <div class="body">
+            <div class="checklist" id="routeExisting"></div>
+            <button class="btn primary" type="button" data-act="route-add-checked">افزودن تیک‌خورده‌ها</button>
           </div>
         </div>
         <div class="panel">
@@ -767,14 +774,33 @@ function baseName(v){
 const STATUS_ICON={active:'/assets/active.png',bot_not_member:'/assets/bot_not_member.png',
   flood:'/assets/floodwait.png',flood_wait:'/assets/floodwait.png',
   permission:'/assets/permission_denied.png',needs_review:'/assets/needs_review.png'};
-function statusBadge(v){
+// The console keeps no label table of its own: the server sends the Persian
+// labels with every payload (see mpp/fa_labels.py), so no screen can disagree
+// with another.
+function labelMap(kind){
+  const labels=(S.data&&S.data.labels)||{};
+  return labels[kind]||{};
+}
+function faStatus(v){
+  const k=String(v||'').toLowerCase();
+  return labelMap('status')[k]||String(v||'—');
+}
+function faPlatform(v){
+  const k=String(v||'').toLowerCase();
+  return labelMap('platform')[k]||String(v||'—');
+}
+function statusBadge(v,label){
   const key=String(v||'unknown');
   const tone=TONE[key]||'muted';
   const icon=STATUS_ICON[key];
-  return '<span class="badge '+tone+'">'+(icon?'<img class="bico" src="'+icon+'" alt="">':'')+esc(key)+'</span>';
+  const text=label||faStatus(key);
+  return '<span class="badge '+tone+'">'+(icon?'<img class="bico" src="'+icon+'" alt="">':'')+esc(text)+'</span>';
 }
 function badge(tone,text){return '<span class="badge '+tone+'">'+esc(text)+'</span>';}
 function emptyRow(n){return '<tr><td colspan="'+n+'" class="empty">داده‌ای برای نمایش نیست.</td></tr>';}
+function kindFa(k){
+  return labelMap('kind')[String(k||'').toLowerCase()]||k||'—';
+}
 function rows(list){return Array.isArray(list)?list:[];}
 function toast(msg,tone){
   const box=document.getElementById('toasts'); if(!box) return;
@@ -925,6 +951,7 @@ function renderAll(){
 }
 
 function renderChrome(d){
+  applyBranding(d.preferences||{});
   const st=d.status||{};
   const tunnel=d.tunnel||{};
   const mode=document.getElementById('modeChip');
@@ -947,6 +974,24 @@ function renderChrome(d){
   if(sideKey) sideKey.textContent=st.key_source||'—';
   const sidePy=document.getElementById('sidePy');
   if(sidePy) sidePy.textContent=st.python||'—';
+}
+
+// Owner branding: names, tagline and every navigation label are editable in
+// Studio → تنظیمات → برندینگ (ui_preferences.section_labels).
+function applyBranding(prefs){
+  const name=document.getElementById('brandName');
+  if(name) name.textContent=prefs.brand_name||'MPP v3';
+  const tagline=document.getElementById('brandTagline');
+  if(tagline) tagline.textContent=prefs.brand_tagline||'OPS CONSOLE';
+  if(prefs.app_title) document.title=prefs.app_title;
+  const labels=prefs.section_labels||{};
+  document.querySelectorAll('#nav button[data-pane]').forEach(function(btn){
+    const span=btn.querySelector('span');
+    if(!span) return;
+    if(!btn.dataset.defaultLabel) btn.dataset.defaultLabel=span.textContent;
+    const key=btn.getAttribute('data-pane');
+    span.textContent=labels[key]||btn.dataset.defaultLabel;
+  });
 }
 
 function renderOverview(d){
@@ -983,7 +1028,7 @@ function renderOverview(d){
     const deliveries=rows(d.deliveries).slice(0,40);
     stream.innerHTML=deliveries.length?deliveries.map(function(r){
       const tone=r.status==='published'?'ok':(r.status==='failed'?'bad':'warn');
-      return '<div class="'+tone+'">#'+attr(r.id)+' '+esc(r.status)+' · '+esc(r.destination)+' · '+esc(r.message)+'</div>';
+      return '<div class="'+tone+'">#'+attr(r.id)+' '+esc(faStatus(r.status))+' · '+esc(r.destination)+' · '+esc(r.message)+'</div>';
     }).join(''):'<div>رویدادی ثبت نشده است.</div>';
   }
   const count=document.getElementById('streamCount');
@@ -1103,7 +1148,8 @@ function renderCustomers(d){
   body.innerHTML=items.length?items.map(function(c){
     const sub=[c.telegram_username?('@'+c.telegram_username):'',c.phone_number||''].filter(Boolean).join(' · ');
     return '<tr><td><b>'+esc(c.name||'مشتری بدون نام')+'</b><span class="sub sub-fa">'+esc(sub||c.code||'')+'</span></td>'+
-      '<td>'+statusBadge(c.subscription_status)+'</td><td>'+esc(c.plan_code||'—')+'</td>'+
+      '<td>'+statusBadge(c.subscription_status,c.subscription_status_fa)+'</td>'+
+      '<td>'+esc(c.plan_name||c.plan_code||'بدون پلن')+'</td>'+
       '<td class="mono">'+num(c.credit_balance)+'</td>'+
       '<td class="mono">'+num(c.selected_groups)+'/'+esc(c.max_destinations||'∞')+'</td>'+
       '<td class="mono">'+num(c.daily_sent_count)+'/'+esc(c.daily_quota||'∞')+'</td>'+
@@ -1125,7 +1171,7 @@ function renderPlans(d){
   const items=rows(d.plans);
   body.innerHTML=items.length?items.map(function(p){
     return '<tr><td class="mono">'+esc(p.code)+'</td><td>'+esc(p.name)+'</td>'+
-      '<td class="mono">'+esc(p.group_limit||'∞')+'</td><td class="mono">'+num(p.price_toman||0)+'</td>'+
+      '<td class="mono">'+esc(p.group_limit?p.group_limit:'بدون سقف')+'</td><td class="mono">'+num(p.price_toman||0)+'</td>'+
       '<td>'+(p.active?badge('ok','فعال'):badge('muted','غیرفعال'))+'</td></tr>';
   }).join(''):emptyRow(5);
 }
@@ -1137,7 +1183,7 @@ function renderGroups(d){
     const tone={active:'ok',disabled:'muted',flood:'warn',bot_not_member:'bad',permission:'bad',review:'purple'}[r.state]||'muted';
     return '<tr><td>'+num(r.id)+'</td>'+
       '<td><b>'+esc(r.title)+'</b><span class="sub">'+esc(r.external_id)+'</span></td>'+
-      '<td>'+esc(r.kind)+'</td><td>'+badge(tone,r.state_label||r.state)+'</td>'+
+      '<td>'+esc(kindFa(r.kind))+'</td><td>'+badge(tone,r.state_label||faStatus(r.state))+'</td>'+
       '<td>'+esc(r.account_label||'—')+'</td><td class="mono">'+num(r.parked)+'</td>'+
       '<td class="actions"><button class="btn sm" data-act="dest-toggle" data-id="'+attr(r.id)+'" data-enabled="'+(r.enabled?'0':'1')+'">'+(r.enabled?'غیرفعال':'فعال')+'</button></td></tr>';
   }).join(''):emptyRow(7);
@@ -1445,10 +1491,18 @@ function renderRoutes(d){
   const routes=rows(payload.routes);
   const engines=rows(payload.engines);
   const summary=payload.summary||{};
+  const sourceList=document.getElementById('routeSourceList');
+  if(sourceList){
+    sourceList.innerHTML=rows(d.route_sources).filter(function(s){
+      return s.platform==='telegram';
+    }).map(function(s){
+      return '<option value="'+attr(s.external_id)+'">'+esc(s.title||s.external_id)+'</option>';
+    }).join('');
+  }
   const eh=document.getElementById('engineHealth');
   if(eh){
     eh.innerHTML=engines.map(function(e){
-      return '<div><b>'+esc(e.platform)+'</b> '+badge(e.ok?'ok':'bad',e.ok?'آماده':'غیرفعال')+
+      return '<div><b>'+esc(faPlatform(e.platform))+'</b> '+badge(e.ok?'ok':'bad',e.ok?'آماده':'غیرفعال')+
         ' <span class="sub">'+esc(e.detail||'')+'</span></div>';
     }).join('')||'<div class="muted">موتوری ثبت نشده است.</div>';
   }
@@ -1485,6 +1539,18 @@ function renderRoutes(d){
   const chosen=routes.filter(function(r){return Number(r.id)===Number(S.route);})[0];
   const title=document.getElementById('routeDestTitle');
   if(title) title.textContent=chosen?('#'+chosen.id+' '+chosen.title):'ابتدا یک مسیر بسازید.';
+  const existing=document.getElementById('routeExisting');
+  if(existing){
+    const targets=rows(d.destinations).filter(function(x){
+      return ['telegram','instagram','rubika'].indexOf(x.platform)>=0;
+    });
+    existing.innerHTML=targets.map(function(x){
+      const dtype=x.platform==='instagram'?'story':(x.kind==='group'?'group':'channel');
+      return '<label><input type="checkbox" data-platform="'+attr(x.platform)+'" data-type="'+attr(dtype)+
+        '" data-external="'+attr(x.external_id)+'" data-title="'+attr(x.title||'')+'"> '+
+        esc(faPlatform(x.platform))+' / '+esc(x.title||x.external_id)+'</label>';
+    }).join('')||'<div class="muted">مقصدی ثبت نشده است؛ از فرم بالا اضافه کنید.</div>';
+  }
   const dests=chosen?rows(chosen.destinations):[];
   const dbody=document.getElementById('routeDestBody');
   if(dbody){
@@ -1619,12 +1685,26 @@ async function handleAct(act,el){
       toast(enabled?'مسیر فعال شد (از پست بعدی)':'مسیر غیرفعال شد','ok');await refresh();return;}
     if(act==='route-remove'){
       if(!confirm('این مسیر و همهٔ مقصدهایش حذف شود؟')) return;
-      await post('/api/console/route-remove',{route_id:Number(id)});
+      await post('/api/console/route-delete',{route_id:Number(id)});
       if(Number(S.route)===Number(id)) S.route=null;
       toast('مسیر حذف شد','ok');await refresh();return;}
     if(act==='route-health'){
-      const r=await post('/api/console/route-health',{});
-      toast('سلامت مقصدها بازخوانی شد؛ تغییر: '+num((r.result||{}).changed||0),'ok');await refresh();return;}
+      const r=await post('/api/console/route-refresh',{});
+      toast('سلامت مقصدها بازخوانی شد؛ تغییر: '+num((r.result||{}).updated||0),'ok');await refresh();return;}
+    if(act==='route-add-checked'){
+      if(!S.route){toast('ابتدا یک مسیر انتخاب کنید','warn');return;}
+      const boxes=$$('#routeExisting input[type=checkbox]').filter(function(i){return i.checked;});
+      if(!boxes.length){toast('حداقل یک مقصد را تیک بزنید','warn');return;}
+      let added=0;
+      for(const box of boxes){
+        await post('/api/console/route-destination-add',{
+          route_id:Number(S.route),platform:box.dataset.platform,
+          destination_type:box.dataset.type,external_id:box.dataset.external,
+          title:box.dataset.title||''
+        });
+        added++;
+      }
+      toast(num(added)+' مقصد به مسیر اضافه شد','ok');await refresh();return;}
     if(act==='route-dest-toggle'){
       const enabled=el.dataset.enabled==='1';
       await post('/api/console/route-destination-toggle',{route_destination_id:Number(el.dataset.rd),enabled:enabled});
@@ -1930,7 +2010,7 @@ document.addEventListener('submit',function(e){
     }else if(kind==='session-add'){
       const loginPhone=document.querySelector('[data-form="login-start"] [name="phone"]');
       await post('/api/console/session-register',{
-        label:val('label'),credential_id:Number(val('credential_id')),
+        label:val('label'),credential_id:val('credential_id')?Number(val('credential_id')):null,
         tunnel_profile_id:val('tunnel_profile_id')?Number(val('tunnel_profile_id')):null,
         phone:loginPhone?loginPhone.value.trim():''
       });

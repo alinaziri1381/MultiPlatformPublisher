@@ -848,6 +848,9 @@ bytes twice; ``file_path`` is the local copy when the download succeeded.
     file_path: Mapped[str] = mapped_column(Text, default="")
     chat_id: Mapped[str] = mapped_column(String(64), default="")
     message_id: Mapped[str] = mapped_column(String(64), default="")
+    # The sub-bot the buyer used, so the decision goes back through that bot
+    # (a customer of a sub-bot may never have opened the manager bot).
+    source_account_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     admin_chat_id: Mapped[str] = mapped_column(String(64), default="")
     admin_message_id: Mapped[str] = mapped_column(String(64), default="")
     submitted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

@@ -37,11 +37,9 @@ PAYMENT_SETTINGS_KEY = "payment.settings"
 STATUS_PENDING = "pending"
 STATUS_APPROVED = "approved"
 STATUS_REJECTED = "rejected"
-STATUS_FA = {
-    STATUS_PENDING: "در انتظار بررسی",
-    STATUS_APPROVED: "تایید شده",
-    STATUS_REJECTED: "رد شده",
-}
+from ..fa_labels import PAYMENT_STATUS_FA
+
+STATUS_FA = PAYMENT_STATUS_FA
 STATUS_PENDING_PAYMENT = "pending_payment"
 
 _PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
@@ -288,6 +286,7 @@ class PaymentService:
         telegram_username: str = "",
         full_name: str = "",
         actor: str = "",
+        source_account_id: int | None = None,
     ) -> dict[str, Any]:
         """Record one receipt as ``pending``; refuse while another is waiting."""
         if not str(file_id or "").strip():
@@ -328,6 +327,9 @@ class PaymentService:
                     file_path=str(file_path or ""),
                     chat_id=str(chat_id or ""),
                     message_id=str(message_id or ""),
+                    source_account_id=(
+                        int(source_account_id) if source_account_id else None
+                    ),
                     submitted_at=self.clock(),
                 )
                 session.add(row)
@@ -493,6 +495,7 @@ class PaymentService:
             "file_path": row.file_path or "",
             "chat_id": row.chat_id or "",
             "message_id": row.message_id or "",
+            "source_account_id": int(row.source_account_id or 0),
             "admin_chat_id": row.admin_chat_id or "",
             "admin_message_id": row.admin_message_id or "",
             "submitted_at": row.submitted_at,

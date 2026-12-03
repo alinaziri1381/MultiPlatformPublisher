@@ -85,9 +85,10 @@ def _flat(markup):
 def test_start_routes_owner_and_customer_by_user_id(app):
     bot = _bot(app)
     _message(bot, CUSTOMER, "/start")
+    # A brand-new user gets the branded welcome, then the identity prompt.
+    assert any("خوش آمدید" in text for text, _markup in bot.sent)
     text, markup = bot.sent[-1]
-    # A brand-new user must complete the identity gate before the funnel.
-    assert "خوش آمدید" in text and "نام و نام خانوادگی" in text
+    assert "نام و نام خانوادگی" in text
     assert not any(b.get("callback_data", "").startswith("adm:") for b in _flat(markup))
 
     _message(bot, ADMIN, "/start")

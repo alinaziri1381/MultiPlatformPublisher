@@ -23,6 +23,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from .admin.bot import (
@@ -34,41 +35,49 @@ from .admin.bot import (
     helper_tasks_view,
     helper_waiting_text,
 )
+from .customers.payments import ReceiptPending
 from .customers.plans import duration_label, plan_emoji
 from .database.clock import utcnow
 from .database.models import Account, SubBotConfig
+from .membership import MembershipGate, gate_reply
 
 log = logging.getLogger(__name__)
 
-Transport = Callable[[str, dict[str, Any]], dict[str, Any]]
+Transport = Callable[..., dict[str, Any]]
 
 # ------------------------------------------------------------------ identity
-# The official face of every sub-bot. The owner is Ali Naziri; the support
-# handle is the one advertised everywhere, so the welcome and the buttons can
-# never drift from the real account.
-OWNER_NAME = "علی نظیری"
-SUPPORT_HANDLE = "@Alinazirii"
-SUPPORT_URL = "https://t.me/Alinazirii"
-
-DEFAULT_WELCOME = (
-    "💎 به ربات رسمی سامانه هوشمند فورواردر و مدیریت محتوا خوش آمدید!\n\n"
-    "این ربات یکی از بازوهای رسمی و فعال سامانهٔ مدیریت و انتشار محتوا، "
-    f"تحت مالکیت و نظارت «{OWNER_NAME}» می‌باشد.\n\n"
-    "🎯 خدمات و امکانات این سامانه:\n"
-    "▫️ فوروارد هوشمند و خودکار پست‌ها بین کانال‌ها و گروه‌ها\n"
-    "▫️ اتصال دو ربات اختصاصی برای سرعت و امنیت ارسال\n"
-    "▫️ پایداری ۲۴ ساعته با سرورهای قدرتمند و ضد‌فیلتر\n"
-    "▫️ گزارش لحظه‌ای سهمیه و وضعیت انتشار\n\n"
-    "👤 مدیریت و پشتیبانی رسمی:\n"
-    f"🔗 {SUPPORT_URL}  ({SUPPORT_HANDLE})\n\n"
-    "👇 جهت شروع و استفاده از خدمات، یکی از گزینه‌های زیر را انتخاب کنید:"
+# The official face (welcome text, banner and profile) lives in
+# :mod:`mpp.branding`, so the manager bot and every sub-bot greet with one text
+# and one picture. The names are re-exported here because the desktop and web
+# editors import them from this module.
+from .branding import (  # noqa: E402 - the identity this module renders
+    BRAND_BANNER_NAME as BRAND_BANNER_NAME,
+    BRAND_PHOTO_NAME as BRAND_PHOTO_NAME,
+    CAPTION_LIMIT as CAPTION_LIMIT,
+    DEFAULT_PROFILE as DEFAULT_PROFILE,
+    DEFAULT_WELCOME as DEFAULT_WELCOME,
+    OWNER_NAME as OWNER_NAME,
+    SUPPORT_HANDLE as SUPPORT_HANDLE,
+    SUPPORT_URL as SUPPORT_URL,
+    brand_banner_path as brand_banner_path,
+    brand_photo_path as brand_photo_path,
+    deliver_welcome as deliver_welcome,
+    plain_text as plain_text,
 )
+
+# Telegram's limits for a bot profile, enforced when the owner edits one.
+PROFILE_NAME_MAX = 64
+PROFILE_SHORT_MAX = 120
+PROFILE_DESCRIPTION_MAX = 512
+PROFILE_PHOTO_MAX_BYTES = 5 * 1024 * 1024
+PROFILE_PHOTO_ATTACH = "profile_photo"
 
 DEFAULT_GUIDE = (
     "📖 راهنمای گام‌به‌گام سامانه\n\n"
     "۱) خرید اشتراک: از «💎 مشاهده تعرفه‌ها و خرید اشتراک» یکی از پلن‌ها را "
     "انتخاب کن و مبلغ را کارت‌به‌کارت واریز کن.\n"
-    "۲) ارسال رسید: تصویر رسید را برای پشتیبانی رسمی بفرست تا اشتراک فعال شود.\n"
+    "۲) ارسال رسید: تصویر رسید را در همین ربات بفرست؛ رسید برای تایید مدیر "
+    "ارسال می‌شود و پس از تایید، اشتراک فعال می‌گردد.\n"
     "۳) اتصال دو ربات اختصاصی: توکن دو ربات BotFather را در پنل ثبت کن تا با "
     "getMe تأیید شوند.\n"
     "۴) کانال مبدأ: ربات را در کانال مبدأ ادمین کن و کانال را ثبت کن تا "
@@ -88,7 +97,7 @@ LEGACY_DEFAULT_BUTTON_IDS = {
 }
 # Bumped whenever the shipped welcome/menu changes; stored bots carry the
 # version they were upgraded to, so the migration runs exactly once.
-BRANDING_VERSION = 2
+BRANDING_VERSION = 4
 # Every sub-bot gets the owner's volunteer flow in its main menu; the button
 # is injected into configs saved before this feature existed.
 HELPER_BUTTON: dict[str, Any] = {
@@ -108,8 +117,15 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "welcome": DEFAULT_WELCOME,
+    "profile": dict(DEFAULT_PROFILE),
     "branding_version": BRANDING_VERSION,
     "ai_assistant": False,
+    "require_membership": True,
+    # The banner is uploaded once; Telegram's file_id is bound to this bot and
+    # reused for every later /start. The stamp invalidates it when the JPEG
+    # on disk changes.
+    "welcome_photo_file_id": "",
+    "welcome_photo_stamp": "",
     "commands": [
         {"command": "start", "description": "شروع و نمایش منوی رسمی سامانه"},
         {"command": "plans", "description": "تعرفه‌ها و خرید اشتراک"},
@@ -245,6 +261,16 @@ def load_config(raw: Any) -> tuple[dict[str, Any], bool]:
     else:
         config = default_config()
     changed = sync_default_branding(config)
+    if "require_membership" not in config:
+        # The channel gate is on by default, including for bots stored before
+        # it existed: a stale config must not open the bot to non-members.
+        config["require_membership"] = True
+        changed = True
+    if not isinstance(config.get("profile"), dict) or not config.get("profile"):
+        # A bot stored before the profile feature: give it the official face,
+        # not an empty one, and let the next publish push it to Telegram.
+        config["profile"] = dict(DEFAULT_PROFILE)
+        changed = True
     if "ai_assistant" not in config:
         # Bots built before the switch existed answer with the plain menu until
         # the owner turns the assistant on for them.
@@ -285,10 +311,48 @@ def validate_config(payload: dict[str, Any]) -> dict[str, Any]:
         branding = int(payload.get("branding_version") or BRANDING_VERSION)
     except (TypeError, ValueError):
         branding = BRANDING_VERSION
+    profile = payload.get("profile")
+    if profile is None:
+        profile = dict(DEFAULT_PROFILE)
+    if not isinstance(profile, dict):
+        raise SubBotError("پروفایل ربات باید از نام، توضیح و عکس تشکیل شود.")
+    photo = str(profile.get("photo") or "").strip()
+    if len(photo) > 1024:
+        raise SubBotError("مسیر عکس پروفایل بیش از ۱۰۲۴ نویسه است.")
     config = {
-        "welcome": _text(payload.get("welcome"), "پیام خوش‌آمدگویی", maximum=3000),
+        "welcome": _text(
+            payload.get("welcome"), "پیام خوش‌آمدگویی",
+            maximum=CAPTION_LIMIT,
+        ),
+        "profile": {
+            "name": _text(
+                profile.get("name") or DEFAULT_PROFILE["name"],
+                "نام ربات",
+                maximum=PROFILE_NAME_MAX,
+            ),
+            "short": _text(
+                profile.get("short"),
+                "توضیح کوتاه پروفایل",
+                maximum=PROFILE_SHORT_MAX,
+                allow_empty=True,
+            ),
+            "description": _text(
+                profile.get("description"),
+                "دربارهٔ ربات",
+                maximum=PROFILE_DESCRIPTION_MAX,
+                allow_empty=True,
+            ),
+            "photo": photo,
+        },
         "branding_version": branding,
         "ai_assistant": bool(payload.get("ai_assistant")),
+        "require_membership": bool(payload.get("require_membership", True)),
+        "welcome_photo_file_id": str(
+            payload.get("welcome_photo_file_id") or ""
+        ).strip()[:512],
+        "welcome_photo_stamp": str(
+            payload.get("welcome_photo_stamp") or ""
+        ).strip()[:64],
         "commands": [],
         "menus": [],
         "buttons": [],
@@ -429,7 +493,12 @@ def inline_keyboard(config: dict[str, Any], menu: str) -> dict[str, Any] | None:
 
 
 def plans_view(app) -> tuple[str, dict[str, Any] | None]:
-    """The live price list every sub-bot shows behind its plans button."""
+    """The live price list every sub-bot shows behind its plans button.
+
+    Every row is a buy button: the sale happens inside the bot, the receipt is
+    sent here and only the owner's approval activates the plan. Nobody has to
+    message the support account to buy anymore.
+    """
     lines = ["💎 تعرفه‌ها، اشتراک و خرید", ""]
     plans: list[dict[str, Any]] = []
     try:
@@ -439,6 +508,7 @@ def plans_view(app) -> tuple[str, dict[str, Any] | None]:
         ]
     except Exception:
         log.warning("could not read the plans for a sub-bot", exc_info=True)
+    rows: list[list[dict[str, Any]]] = []
     if plans:
         for plan in plans[:12]:
             duration = duration_label(int(plan.get("duration_days") or 0))
@@ -447,22 +517,180 @@ def plans_view(app) -> tuple[str, dict[str, Any] | None]:
             price = f"{int(plan.get('price_toman') or 0):,} تومان"
             lines.append(f"• {plan_emoji(plan['code'])} {plan['name']}{suffix}")
             lines.append(f"   ظرفیت گروه: {limit} | {price}")
+            rows.append([{
+                "text": f"🛒 {plan['name']}"[:64],
+                "callback_data": f"sb:buy:{plan['code']}",
+            }])
     else:
         lines.append("فهرست تعرفه‌ها هنوز تنظیم نشده است؛ با پشتیبانی رسمی هماهنگ کن.")
-    lines += [
-        "",
-        (
-            "برای خرید: پلن را انتخاب کن، مبلغ را کارت‌به‌کارت واریز کن و رسید را "
-            f"برای {SUPPORT_HANDLE} بفرست."
-        ),
-        f"🔗 {SUPPORT_URL}",
-    ]
-    markup = {
-        "inline_keyboard": [[
-            {"text": "💬 هماهنگی خرید و پشتیبانی رسمی", "url": SUPPORT_URL},
-        ]]
+    lines += ["", "🛒 برای خرید، روی همان پلن بزن؛ شمارهٔ کارت و مبلغ نمایش داده می‌شود."]
+    rows.append([{"text": "💬 پشتیبانی رسمی", "url": SUPPORT_URL}])
+    return "\n".join(lines), {"inline_keyboard": rows}
+
+
+# ------------------------------------------------ in-bot purchase (receipts)
+# One waiting receipt per chat: tapping "🛒 <plan>" arms it and the next picture
+# is that plan's receipt. Kept in memory like every other chat state here, so a
+# restart asks the buyer to tap the plan again instead of guessing a price.
+_PAY_PROMPTS: dict[tuple[int, str], dict[str, Any]] = {}
+PAY_PROMPT_TTL = 900.0
+
+
+def arm_payment(account_id: Any, user_id: Any, plan: dict[str, Any]) -> None:
+    """Remember that the next picture from this chat is this plan's receipt."""
+    user_value = str(user_id or "").strip()
+    if not user_value.isdigit():
+        return
+    _PAY_PROMPTS[(int(account_id or 0), user_value)] = {
+        "plan": str(plan.get("code") or ""),
+        "amount": int(plan.get("price_toman") or 0),
+        "at": time.monotonic(),
     }
-    return "\n".join(lines), markup
+
+
+def payment_prompt(account_id: Any, user_id: Any) -> dict[str, Any] | None:
+    """The armed plan for this chat, or ``None`` when it expired/was never set."""
+    key = (int(account_id or 0), str(user_id or "").strip())
+    item = _PAY_PROMPTS.get(key)
+    if item is None:
+        return None
+    if time.monotonic() - float(item["at"]) > PAY_PROMPT_TTL:
+        _PAY_PROMPTS.pop(key, None)
+        return None
+    return item
+
+
+def clear_payment(account_id: Any, user_id: Any) -> None:
+    _PAY_PROMPTS.pop((int(account_id or 0), str(user_id or "").strip()), None)
+
+
+def plan_pay_view(app, plan: dict[str, Any]) -> tuple[str, dict[str, Any], bool]:
+    """Card details for one plan; ``True`` when the receipt may be sent."""
+    settings: dict[str, Any] = {}
+    try:
+        settings = app.payments.settings()
+    except Exception:  # noqa: BLE001 - a missing card is handled below
+        log.warning("could not read the card settings", exc_info=True)
+    lines = [f"💳 خرید {plan['name']}", ""]
+    configured = bool(settings.get("configured"))
+    if configured:
+        lines += [
+            f"مبلغ: {int(plan.get('price_toman') or 0):,} تومان",
+            f"شمارهٔ کارت: {settings.get('card_number_fa')}",
+            f"صاحب حساب: {settings.get('card_owner')}",
+            "",
+        ]
+        if settings.get("instructions"):
+            lines += [str(settings["instructions"]), ""]
+        duration = duration_label(int(plan.get("duration_days") or 0))
+        lines.append(
+            f"ظرفیت گروه: {plan.get('group_limit_fa') or '—'}"
+            + (f" | مدت: {duration}" if duration else "")
+        )
+        lines += [
+            "",
+            "📸 پس از واریز، تصویر رسید را همین‌جا بفرست.",
+            "رسید برای مدیر فرستاده می‌شود و پس از تایید، اشتراک فعال می‌شود.",
+        ]
+    else:
+        lines.append(
+            "⚠️ خرید کارت‌به‌کارت هنوز تنظیم نشده است؛ برای هماهنگی با "
+            "پشتیبانی رسمی در ارتباط باش."
+        )
+    markup: dict[str, Any] = {"inline_keyboard": [
+        [{"text": "📦 بازگشت به تعرفه‌ها", "callback_data": "sb:plans"}],
+        [{"text": "💬 پشتیبانی رسمی", "url": SUPPORT_URL}],
+    ]}
+    return "\n".join(lines), markup, configured
+
+
+def receipt_from_message(message: dict[str, Any]) -> tuple[str, str] | None:
+    """``(file_id, file_unique_id)`` of a picture sent as a photo or document."""
+    photos = message.get("photo") or []
+    if photos:
+        largest = photos[-1] or {}
+        value = str(largest.get("file_id") or "")
+        if value:
+            return value, str(largest.get("file_unique_id") or "")
+        return None
+    document = message.get("document") or {}
+    if str(document.get("mime_type") or "").startswith("image/"):
+        value = str(document.get("file_id") or "")
+        if value:
+            return value, str(document.get("file_unique_id") or "")
+    return None
+
+
+def handle_receipt_photo(
+    app, account_id: Any, chat_id: Any, message: dict[str, Any],
+    send: Callable[..., Any], via: str = "",
+) -> None:
+    """The next picture from a chat that chose a plan becomes its receipt.
+
+    The receipt is stored as ``pending`` and only the owner's decision moves it;
+    the customer is told that it was forwarded for review, never that it was
+    accepted.
+    """
+    sender = message.get("from") or {}
+    user_id = str(sender.get("id") or "")
+    photo = receipt_from_message(message)
+    if photo is None or not user_id.isdigit() or app is None:
+        return
+    back = {"inline_keyboard": [[
+        {"text": "📦 تعرفه‌ها", "callback_data": "sb:plans"},
+    ]]}  # fmt: skip
+    prompt = payment_prompt(account_id, user_id)
+    if prompt is None:
+        send(
+            chat_id,
+            "📦 برای ارسال رسید، اول یک پلن را از فهرست تعرفه‌ها انتخاب کن.",
+            back,
+        )
+        return
+    full_name = " ".join(
+        part for part in (sender.get("first_name"), sender.get("last_name")) if part
+    ).strip()
+    username = str(sender.get("username") or "")
+    try:
+        customer = app.payments.ensure_customer(
+            user_id, username=username, full_name=full_name
+        )
+        receipt = app.payments.create_receipt(
+            int(customer["id"]), str(prompt["plan"]), int(prompt["amount"]),
+            file_id=photo[0], file_unique_id=photo[1],
+            chat_id=chat_id, message_id=message.get("message_id") or "",
+            telegram_user_id=user_id, telegram_username=username,
+            full_name=full_name, actor=f"subbot:{int(account_id or 0)}",
+            source_account_id=int(account_id or 0),
+        )
+    except ReceiptPending:
+        clear_payment(account_id, user_id)
+        send(
+            chat_id,
+            "⏳ یک رسید از تو در صف بررسی است؛ تا تعیین وضعیت آن، رسید جدید نفرست.",
+            back,
+        )
+        return
+    except Exception as exc:  # noqa: BLE001 - reported to the customer
+        log.warning("receipt in sub-bot %s failed", account_id, exc_info=True)
+        clear_payment(account_id, user_id)
+        send(chat_id, "⚠️ ثبت رسید انجام نشد: " + str(exc)[:200], back)
+        return
+    clear_payment(account_id, user_id)
+    send(
+        chat_id,
+        "📸 رسید دریافت شد و برای بررسی مدیر فرستاده شد. "
+        "به محض تایید، اشتراک فعال می‌شود.",
+        {"inline_keyboard": [[
+            {"text": "💬 پشتیبانی", "url": SUPPORT_URL},
+        ]]},
+    )
+    admin = getattr(app, "admin_bot", None)
+    if admin is not None:
+        try:
+            admin.send_receipt_card(receipt, via=via)
+        except Exception:  # noqa: BLE001 - the receipt row is already stored
+            log.warning("could not send the receipt card to the owner", exc_info=True)
 
 
 def _customer_snapshot(app, telegram_user_id: str) -> dict[str, Any] | None:
@@ -502,7 +730,7 @@ def _customer_snapshot(app, telegram_user_id: str) -> dict[str, Any] | None:
         }
 
 
-STATUS_FA = {"active": "فعال", "suspended": "تعلیق‌شده"}
+from .fa_labels import STATUS_FA
 
 
 def account_status_view(
@@ -595,8 +823,12 @@ class SubBotService:
         )
         self.app.register_secret(token)
 
-        def call(method: str, fields: dict[str, Any] | None = None) -> dict[str, Any]:
-            return adapter._request(method, fields or {})
+        def call(
+            method: str,
+            fields: dict[str, Any] | None = None,
+            files: list[tuple[str, str, bytes, str]] | None = None,
+        ) -> dict[str, Any]:
+            return adapter._request(method, fields or {}, files=files)
 
         return call
 
@@ -657,6 +889,28 @@ class SubBotService:
     def _recent_replies(self, account_id: int) -> int:
         return self._reply_counters.get(account_id, 0)
 
+    def send_to(
+        self, account_id: int, chat_id: Any, text: str,
+        markup: dict[str, Any] | None = None,
+    ) -> bool:
+        """One message through this bot, for a decision the buyer must see.
+
+        A customer of a sub-bot may never have opened the manager bot, so the
+        approval/rejection is delivered by the bot they actually talk to.
+        """
+        transport = self._transport(int(account_id))
+        if transport is None:
+            return False
+        fields: dict[str, Any] = {"chat_id": chat_id, "text": str(text)[:4096]}
+        if markup:
+            fields["reply_markup"] = markup
+        try:
+            reply = transport("sendMessage", fields)
+        except Exception:  # noqa: BLE001 - the manager bot may still reach them
+            log.warning("could not notify a sub-bot customer", exc_info=True)
+            return False
+        return bool(isinstance(reply, dict) and reply.get("ok"))
+
     # -------------------------------------------------------------------- write
 
     def _audit(self, action: str, account_id: int, detail: dict[str, Any]) -> None:
@@ -687,7 +941,8 @@ class SubBotService:
             row.bot_id = ""
             row.username = str(result.get("username") or "")
             row.enabled = True
-            row.config_json = json.dumps(default_config(), ensure_ascii=False)
+            config = default_config()
+            row.config_json = json.dumps(config, ensure_ascii=False)
             row.last_error = None
             session.commit()
 
@@ -727,8 +982,9 @@ class SubBotService:
         """Upgrade stored sub-bots to the official welcome and menu.
 
         Idempotent: only configs whose ``branding_version`` is behind are
-        rewritten. Telegram's command list is republished afterwards so the
-        new ``/plans`` and ``/status`` entries show up in the bot menu.
+        rewritten. Every connected bot is republished afterwards, so the same
+        press also stamps the official profile (and the avatar the install was
+        missing) onto bots that were already up to date.
         """
         upgraded: list[int] = []
         failed: list[dict[str, Any]] = []
@@ -757,7 +1013,14 @@ class SubBotService:
 
         republished: list[int] = []
         if publish:
-            for bot_id in upgraded:
+            with self.app.db.session() as session:
+                bot_ids = [
+                    int(row.account_id)
+                    for row in session.query(SubBotConfig.account_id)
+                    .order_by(SubBotConfig.id)
+                    .all()
+                ]
+            for bot_id in bot_ids:
                 try:
                     if self._publish(bot_id).get("ok"):
                         republished.append(bot_id)
@@ -855,7 +1118,7 @@ class SubBotService:
     # --------------------------------------------------------------- publishing
 
     def _publish(self, account_id: int) -> dict[str, Any]:
-        """Set commands, drop a webhook, and report the real outcome."""
+        """Set commands, drop a webhook, stamp the official face, report truth."""
         transport = self._transport(account_id)
         if transport is None:
             return {"ok": False, "error": "توکن ذخیره نشده است."}
@@ -871,8 +1134,149 @@ class SubBotService:
             message = f"{type(exc).__name__}: {exc}"[:300]
             self._store_error(account_id, message)
             return {"ok": False, "error": message}
-        self._store_error(account_id, None)
-        return {"ok": True, "error": ""}
+        profile = self._apply_profile(account_id, transport=transport, config=config)
+        if not profile["ok"]:
+            self._store_error(account_id, profile["error"])
+            return {"ok": False, "error": profile["error"], "profile": profile}
+        # A refused picture is reported in ``error`` but never fails the publish:
+        # the commands, the name, the bio and the about already landed.
+        self._store_error(account_id, profile.get("photo_error") or None)
+        return {
+            "ok": True,
+            "error": profile.get("photo_error") or "",
+            "profile": profile,
+        }
+
+    def _apply_profile(
+        self,
+        account_id: int,
+        *,
+        transport: Transport | None = None,
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Write the owner's profile onto the bot: name, bio, about and picture.
+
+        A bot that just became ours should never keep the name or picture its
+        previous owner left in BotFather. Name/bio/about are always written, and
+        the picture is the owner's JPEG or the shipped avatar (Telegram will not
+        accept a reused file_id for a profile photo, so it is re-uploaded).
+        """
+        transport = transport or self._transport(account_id)
+        if transport is None:
+            return {"ok": False, "error": "توکن ذخیره نشده است.", "applied": []}
+        if config is None:
+            with self.app.db.session() as session:
+                config = self._config(session, account_id)
+        profile = config.get("profile") if isinstance(config, dict) else None
+        if not isinstance(profile, dict):
+            profile = dict(DEFAULT_PROFILE)
+        name = str(profile.get("name") or DEFAULT_PROFILE["name"]).strip()
+        short = str(profile.get("short") or "").strip()
+        description = str(profile.get("description") or "").strip()
+        applied: list[str] = []
+        try:
+            transport("setMyName", {"name": name[:PROFILE_NAME_MAX]})
+            applied.append("setMyName")
+            transport(
+                "setMyShortDescription",
+                {"short_description": short[:PROFILE_SHORT_MAX]},
+            )
+            applied.append("setMyShortDescription")
+            transport(
+                "setMyDescription",
+                {"description": description[:PROFILE_DESCRIPTION_MAX]},
+            )
+            applied.append("setMyDescription")
+        except Exception as exc:  # noqa: BLE001 - surfaced to the owner
+            message = f"{type(exc).__name__}: {exc}"[:300]
+            return {"ok": False, "error": message, "applied": applied}
+        # The picture is the shipped avatar unless the owner picked another; a
+        # JPEG the disk or Telegram refuses is reported without undoing the
+        # name, bio and about that already landed.
+        photo_error = ""
+        photo_path = str(profile.get("photo") or "").strip() or brand_photo_path(
+            self.app
+        )
+        if photo_path:
+            try:
+                filename, content = _profile_photo(photo_path)
+                transport(
+                    "setMyProfilePhoto",
+                    {
+                        "photo": json.dumps(
+                            {"type": "static",
+                             "photo": f"attach://{PROFILE_PHOTO_ATTACH}"},
+                            separators=(",", ":"),
+                        )
+                    },
+                    files=[
+                        (PROFILE_PHOTO_ATTACH, filename, content, "image/jpeg")
+                    ],
+                )
+                applied.append("setMyProfilePhoto")
+            except Exception as exc:  # noqa: BLE001 - the text already landed
+                photo_error = f"{type(exc).__name__}: {exc}"[:300]
+        return {
+            "ok": True,
+            "error": photo_error,
+            "applied": applied,
+            "photo_error": photo_error,
+        }
+
+    def apply_profile(self, account_id: int | None = None) -> dict[str, Any]:
+        """Re-apply the stored profile, for one bot or for every sub-bot."""
+        with self.app.db.session() as session:
+            query = session.query(SubBotConfig).order_by(SubBotConfig.id)
+            if account_id is not None:
+                query = query.filter(
+                    SubBotConfig.account_id == int(account_id)
+                )
+            bot_ids = [int(row.account_id) for row in query.all()]
+        if account_id is not None and not bot_ids:
+            raise SubBotError("ربات زیرمجموعه پیدا نشد.")
+        results: list[dict[str, Any]] = []
+        for bot_id in bot_ids:
+            outcome = self._apply_profile(bot_id)
+            results.append({"account_id": bot_id, **outcome})
+        failed = [item for item in results if not item["ok"]]
+        if failed:
+            self._store_error(int(failed[0]["account_id"]), failed[0]["error"])
+        if results:
+            self._audit(
+                "sub_bot_profile_applied",
+                int(results[0]["account_id"]),
+                {"bots": len(results), "failed": len(failed)},
+            )
+        return {
+            "ok": not failed,
+            "applied": [item for item in results if item["ok"]],
+            "failed": failed,
+            "error": failed[0]["error"] if failed else "",
+        }
+
+    def _remember_welcome_photo(
+        self, account_id: int, file_id: str, stamp: str
+    ) -> None:
+        """Persist the banner's per-bot file_id so /start stops re-uploading."""
+        if not str(file_id or "").strip():
+            return
+        try:
+            with self.app.db.session() as session:
+                row = (
+                    session.query(SubBotConfig)
+                    .filter(SubBotConfig.account_id == int(account_id))
+                    .first()
+                )
+                if row is None:
+                    return
+                config, _changed = load_config(row.config_json)
+                config["welcome_photo_file_id"] = str(file_id)
+                config["welcome_photo_stamp"] = str(stamp or "")
+                row.config_json = json.dumps(config, ensure_ascii=False)
+                row.updated_at = utcnow()
+                session.commit()
+        except Exception:  # noqa: BLE001 - the next /start simply retries
+            log.warning("could not remember the welcome photo file_id", exc_info=True)
 
     def _store_error(self, account_id: int, message: str | None) -> None:
         with self.app.db.session() as session:
@@ -1013,6 +1417,7 @@ class SubBotService:
             )
             bot_username = (row.username or "") if row is not None else ""
         offset = self._stored_offset(account_id)
+        gate = MembershipGate(transport)
         poll_timeout = int(
             getattr(self.app.config.telegram, "update_poll_timeout", 10) or 10
         )
@@ -1048,7 +1453,12 @@ class SubBotService:
                         replies = handle_update(
                             config, update, transport,
                             app=self.app, account_id=account_id,
-                            bot_username=bot_username,
+                            bot_username=bot_username, gate=gate,
+                            save_welcome_photo=(
+                                lambda file_id, stamp: self._remember_welcome_photo(
+                                    account_id, file_id, stamp
+                                )
+                            ),
                         )
                         if replies:
                             self._reply_counters[account_id] = (
@@ -1081,6 +1491,19 @@ def row_username(result: dict[str, Any]) -> str:
     return str(result.get("username") or "")
 
 
+def _profile_photo(path: str) -> tuple[str, bytes]:
+    """Read the configured JPEG, or explain why Telegram cannot use it."""
+    file = Path(path).expanduser()
+    if not file.is_file():
+        raise SubBotError(f"عکس پروفایل پیدا نشد: {path}")
+    if file.suffix.lower() not in {".jpg", ".jpeg"}:
+        raise SubBotError("عکس پروفایل باید فایل JPG باشد.")
+    content = file.read_bytes()
+    if len(content) > PROFILE_PHOTO_MAX_BYTES:
+        raise SubBotError("حجم عکس پروفایل باید کمتر از ۵ مگابایت باشد.")
+    return file.name, content
+
+
 def handle_update(
     config: dict[str, Any],
     update: dict[str, Any],
@@ -1089,11 +1512,16 @@ def handle_update(
     app: Any | None = None,
     account_id: int | None = None,
     bot_username: str = "",
+    gate: MembershipGate | None = None,
+    save_welcome_photo: Callable[[str, str], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Route one Telegram update and return the Bot API calls it performed."""
     sent: list[dict[str, Any]] = []
 
-    def send(chat_id: Any, text: str, markup: dict[str, Any] | None = None) -> None:
+    def send(
+        chat_id: Any, text: str, markup: dict[str, Any] | None = None,
+        parse_mode: str = "",
+    ) -> None:
         fields: dict[str, Any] = {
             "chat_id": chat_id,
             "text": text[:4096],
@@ -1101,8 +1529,34 @@ def handle_update(
         }
         if markup:
             fields["reply_markup"] = markup
+        if parse_mode:
+            fields["parse_mode"] = parse_mode
         call("sendMessage", fields)
         sent.append(fields)
+
+    def send_welcome(chat_id: Any, markup: dict[str, Any] | None) -> None:
+        """The banner with the welcome text as its caption, or text alone.
+
+        The JPEG is uploaded once; afterwards every /start reuses the bot's
+        own ``file_id`` (one small JSON call instead of a multipart upload).
+        A missing/unreadable banner must never cost the customer the menu, so
+        the photo path falls back to a plain HTML message on any failure.
+        """
+        delivered = deliver_welcome(
+            call, chat_id, app=app, text=config["welcome"], markup=markup,
+            file_id=str(config.get("welcome_photo_file_id") or ""),
+            stamp=str(config.get("welcome_photo_stamp") or ""),
+            save=save_welcome_photo,
+            key=f"sub:{account_id}" if account_id is not None else "",
+        )
+        if not delivered:
+            # No picture, or Telegram refused it: the customer still gets the
+            # very same HTML, inline links included.
+            try:
+                send(chat_id, config["welcome"], markup, parse_mode="HTML")
+            except Exception:  # noqa: BLE001 - a broken tag must not lose it
+                log.debug("welcome HTML was refused; sending plain text", exc_info=True)
+                send(chat_id, plain_text(config["welcome"]), markup)
 
     def menu_view(menu_id: str) -> tuple[str, dict[str, Any] | None]:
         menu = next(
@@ -1198,8 +1652,55 @@ def handle_update(
         call("answerCallbackQuery", {"callback_query_id": callback.get("id", "")})
         if chat_id is None:
             return sent
+        gate_user = str((callback.get("from") or {}).get("id") or "")
+        if (
+            gate is not None
+            and config.get("require_membership", True)
+            and gate_user.isdigit()
+        ):
+            if data == "join:check":
+                # The tap itself is the refresh; a cached "not yet" would trap
+                # a user who joined one second ago.
+                if gate.check(gate_user, refresh=True):
+                    body, inline = menu_view("main")
+                    send(chat_id, body, inline)
+                else:
+                    text, markup = gate_reply()
+                    send(chat_id, text, markup)
+                return sent
+            if gate.check(gate_user) is False:
+                text, markup = gate_reply()
+                send(chat_id, text, markup)
+                return sent
         if data.startswith("h:"):
             helper_callback(data, callback)
+            return sent
+        if data == "sb:plans":
+            body, markup = plans_view(app)
+            send(chat_id, body, markup)
+            return sent
+        if data.startswith("sb:buy:") and app is not None:
+            # Buying happens inside the bot: the plan shows the card, and the
+            # next picture from this chat is its receipt.
+            try:
+                plan = app.plans.get(data[len("sb:buy:"):])
+            except Exception:  # noqa: BLE001 - an unknown code is a plain no
+                log.warning("unknown plan in a sub-bot callback", exc_info=True)
+                plan = None
+            if plan is None or not plan.get("active"):
+                send(
+                    chat_id, "⛔️ این پلن در دسترس نیست.",
+                    {"inline_keyboard": [[
+                        {"text": "📦 تعرفه‌ها", "callback_data": "sb:plans"},
+                    ]]},
+                )
+                return sent
+            body, markup, armed = plan_pay_view(app, plan)
+            if armed:
+                arm_payment(
+                    account_id, (callback.get("from") or {}).get("id"), plan
+                )
+            send(chat_id, body, markup)
             return sent
         if not data.startswith("sb:"):
             return sent
@@ -1213,12 +1714,31 @@ def handle_update(
     message = update.get("message") or {}
     chat_id = (message.get("chat") or {}).get("id")
     text = str(message.get("text") or "").strip()
-    if chat_id is None or not text:
+    if chat_id is None:
         return sent
     command = (
         text.split()[0].split("@")[0].lower() if text.startswith("/") else "plain"
     )
+    gate_user = str((message.get("from") or {}).get("id") or "")
+    if (
+        gate is not None
+        and config.get("require_membership", True)
+        and gate_user.isdigit()
+        and gate.check(gate_user, refresh=command == "/start") is False
+    ):
+        reply, markup = gate_reply()
+        send(chat_id, reply, markup)
+        return sent
 
+    if not text:
+        # A picture from a customer in a private chat: the receipt of the plan
+        # they just picked. A group picture is never answered here.
+        chat_type = str((message.get("chat") or {}).get("type") or "private")
+        if chat_type == "private":
+            handle_receipt_photo(
+                app, account_id, chat_id, message, send, via=bot_username
+            )
+        return sent
     if command == "plain":
         # A reply-keyboard label acts as its button; any other plain text gets
         # the menu plus an honest "I did not understand" instead of re-sending
@@ -1262,7 +1782,7 @@ def handle_update(
     if command in {"/start", "/panel"}:
         # The official welcome ends with "pick an option below", so it carries
         # the inline menu itself; the reply keyboard follows in one message.
-        send(chat_id, config["welcome"], inline_keyboard(config, "main"))
+        send_welcome(chat_id, inline_keyboard(config, "main"))
         reply = reply_keyboard(config)
         if reply is not None:
             send(chat_id, "دکمه‌های زیر همیشه در دسترس هستند.", reply)

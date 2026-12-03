@@ -155,8 +155,10 @@ def _signup_and_pick_plan(app, user_id=CUSTOMER):
 def test_new_user_is_registered_and_starts_at_the_bot_step(app):
     bot = _bot(app)
     _message(bot, CUSTOMER, "/start")
-    text, markup = bot.sent[-1][1:]
-    assert "خوش آمدید" in text and "ثبت‌نام" in text
+    # The branded welcome comes first; the registration prompt is the last
+    # message (the name is already known from Telegram, so it asks for a phone).
+    assert any("خوش آمدید" in item[1] for item in bot.sent)
+    assert "ثبت‌نام" in bot.sent[-1][1]
     _complete_profile(app)
     _message(bot, CUSTOMER, "/start")
     text, markup = bot.sent[-1][1:]

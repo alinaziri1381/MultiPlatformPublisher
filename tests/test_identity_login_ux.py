@@ -247,7 +247,8 @@ async def _noop(*_args, **_kwargs):
 def test_start_collects_name_and_contact_before_the_customer_panel(app, monkeypatch):
     bot, sent = _bot(app, monkeypatch)
     _message(bot, CUSTOMER, "/start")
-    assert "خوش آمدید" in sent[-1][0]
+    # Welcome first (banner caption when the picture goes through), then the ask.
+    assert any("خوش آمدید" in text for text, _markup, _mode in sent)
     assert "نام و نام خانوادگی واقعی خود را بنویسید" in sent[-1][0]
     assert _customer(app).phone_number is None
 

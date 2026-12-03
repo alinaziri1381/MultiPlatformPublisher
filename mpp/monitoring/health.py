@@ -25,6 +25,7 @@ from ..core.error_policy import ErrorClass, classify
 from ..customers.service import BLOCKED_REASON_FA, blocked_reason
 from ..database.clock import utcnow
 from ..database.models import Account, Customer, Delivery, Destination
+from ..fa_labels import ACCOUNT_HEALTH_FA
 
 CLASS_LABELS_FA = {
     ErrorClass.TEMPORARY.value: "موقت",
@@ -32,16 +33,9 @@ CLASS_LABELS_FA = {
     ErrorClass.AMBIGUOUS.value: "نامشخص",
 }
 
-STATUS_LABELS_FA = {
-    "healthy": "سالم",
-    "degraded": "کاهش موقت",
-    "blocked": "توقف سرویس",
-    "error_permanent": "خطای دائمی",
-    "paused": "مکث حساب",
-    "disabled": "غیرفعال",
-    "idle": "بدون فعالیت",
-    "never": "بدون سابقه",
-}
+# Account health wording lives in the shared label table with every other
+# status the UIs print (mpp/fa_labels.py).
+STATUS_LABELS_FA = ACCOUNT_HEALTH_FA
 
 STATUS_TONES = {
     "healthy": "ok",

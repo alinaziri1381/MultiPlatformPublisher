@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import time
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -62,6 +63,9 @@ class SendRequest:
     account_kind: str = "bot"
     media_paths: tuple[Path, ...] = ()
     media_mime_types: tuple[str, ...] = ()
+    # Public asset URL for APIs that require one (Instagram Graph). The local
+    # file remains the source of truth; this is only a delivery reference.
+    media_url: str = ""
     # Real forward support: original source ref + ids (Telegram forwardMessage).
     source_ref: str = ""
     source_message_ids: tuple[int, ...] = ()
@@ -592,6 +596,10 @@ class DeliveryManager:
                 account_kind=account_kind,
                 media_paths=media_paths,
                 media_mime_types=media_mime_types,
+                media_url=(
+                    self._public_media_url(media_path)
+                    if platform == "instagram" else ""
+                ),
                 source_ref=source_ref,
                 source_message_ids=source_message_ids,
             )
@@ -757,6 +765,32 @@ class DeliveryManager:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return path
+
+    def _public_media_url(self, media_path: Path | None) -> str:
+        """Public URL for a local asset when the owner mirrors ``data/media``.
+
+        Instagram's Graph API only accepts image_url/video_url. The app never
+        uploads anything itself: when external staging is explicitly enabled,
+        the owner's CDN/S3 prefix is trusted to mirror the media directory.
+        Anything outside that directory, a disabled policy or a missing prefix
+        returns an empty string so the adapter fails closed with a clear code.
+        """
+        if media_path is None or self.config is None:
+            return ""
+        instagram = getattr(self.config, "instagram", None)
+        if instagram is None or not bool(
+            getattr(instagram, "allow_external_staging_url", False)
+        ):
+            return ""
+        base = str(getattr(instagram, "staging_base_url", "") or "").strip()
+        if not base:
+            return ""
+        media_root = Path(getattr(self.config, "data_dir", "")) / "media"
+        try:
+            relative = Path(media_path).resolve().relative_to(media_root.resolve())
+        except (OSError, ValueError):
+            return ""
+        return base.rstrip("/") + "/" + urllib.parse.quote(relative.as_posix())
 
     def _record_attempt(self, delivery_id: int, attempt_no: int, started_at: datetime,
                         finished_at: datetime, result, error_class=None) -> None:

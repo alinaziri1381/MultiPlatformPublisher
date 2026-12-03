@@ -196,8 +196,20 @@ def install(
 
     # The full example config travels with the installer and is copied next to
     # the exe, so the first `mpp init` creates a complete settings.toml.
-    example = Path(getattr(sys, "_MEIPASS", "")) / "example" / "settings.example.toml"
-    if example.exists():
+    bundle = Path(getattr(sys, "_MEIPASS", ""))
+    example = next(
+        (
+            candidate
+            for candidate in (
+                bundle / "example" / "settings.example.toml",
+                source / "_internal" / "config" / "settings.example.toml",
+                source / "config" / "settings.example.toml",
+            )
+            if candidate.is_file()
+        ),
+        None,
+    )
+    if example is not None:
         config_dir = target / "config"
         config_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(example, config_dir / "settings.example.toml")

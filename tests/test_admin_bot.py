@@ -11,7 +11,7 @@ def _bot(app) -> tuple[AdminBot, list[str]]:
     bot = AdminBot("token", [1], app)
     sent: list[str] = []
 
-    async def fake_send(chat_id, text, reply_markup=None):
+    async def fake_send(chat_id, text, reply_markup=None, parse_mode=None):
         sent.append(text)
 
     bot.send = fake_send  # type: ignore[method-assign]
@@ -169,7 +169,7 @@ def test_start_sends_fresh_glass_menu(app):
     bot = AdminBot("token", [5836011436], app, panel_url="http://127.0.0.1:8765/")
     captured: dict = {}
 
-    async def fake_send(chat_id, text, reply_markup=None):
+    async def fake_send(chat_id, text, reply_markup=None, parse_mode=None):
         captured["text"] = text
         captured["markup"] = reply_markup
 
@@ -235,7 +235,7 @@ def _public_bot(app=None) -> tuple[AdminBot, list[tuple[str, dict | None]]]:
     bot = AdminBot("token", [1], app if app is not None else object())
     sent: list[tuple[str, dict | None]] = []
 
-    async def fake_send(chat_id, text, reply_markup=None):
+    async def fake_send(chat_id, text, reply_markup=None, parse_mode=None):
         sent.append((text, reply_markup))
 
     bot.send = fake_send  # type: ignore[method-assign]
@@ -272,8 +272,9 @@ def test_help_us_button_shows_promo_code_to_any_user(app):
             {"message": {"chat": {"id": 2}, "from": {"id": 2}, "text": "/start"}}
         )
     )
-    text, markup = sent[-1]
-    assert "خوش آمدید" in text and "نام و نام خانوادگی" in text
+    # The greeting is the branded welcome; the name prompt follows it.
+    assert any("خوش آمدید" in text for text, _markup in sent)
+    assert "نام و نام خانوادگی" in sent[-1][0]
 
     # Complete the identity gate, then /start reaches the normal funnel and
     # still carries the public help button.

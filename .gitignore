@@ -21,6 +21,7 @@ dist/
 # Secrets, keys and local state
 .env
 .env.*
+!.env.example
 *.env
 master.key
 *.key

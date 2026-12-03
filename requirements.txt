@@ -2,6 +2,8 @@ SQLAlchemy>=2.0
 cryptography>=42
 # Async OpenAI-compatible client (AI support assistant).
 httpx>=0.28
+# Reads `.env` (written by `extraorbital provision`).
+python-dotenv>=1.0
 
 # optional extras
 # User-account joiner (`mpp join-links`); the bot API cannot join chats.

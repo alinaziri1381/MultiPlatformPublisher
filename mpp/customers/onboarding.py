@@ -61,13 +61,8 @@ STATUSES = (
     STATUS_NEEDS_ATTENTION,
     STATUS_SUSPENDED,
 )
-STATUS_FA = {
-    STATUS_INCOMPLETE: "تکمیل نشده",
-    STATUS_VERIFYING: "در حال بررسی",
-    STATUS_VERIFIED: "تأییدشده",
-    STATUS_NEEDS_ATTENTION: "نیازمند اصلاح",
-    STATUS_SUSPENDED: "تعلیق‌شده",
-}
+from ..fa_labels import STATUS_FA
+
 SLOTS = (1, 2)
 # getChatMember statuses that prove membership. ``restricted`` counts only when
 # Telegram says the user is still a member.

@@ -61,6 +61,15 @@ DEFAULT_PREFERENCES: dict[str, Any] = {
     "density": "comfortable",
     "app_title": "MultiPlatformPublisher — مرکز کنترل میزکار",
     "brand_name": "MultiPlatformPublisher",
+    # Everything a publisher needs to re-label the product for their own brand.
+    # A "section" is a screen/panel key (e.g. "bots"); a platform name is the
+    # display name of telegram/instagram/rubika in every list and report.
+    "brand_tagline": "",
+    "logo_path": "",
+    "welcome_text": "",
+    "support_contact": "",
+    "section_labels": {},
+    "platform_names": {},
     "message_template": "",
     "signature": "",
     "rewrite_source_links": False,
@@ -80,6 +89,27 @@ class PreferenceError(ValueError):
 
 def _text(value: Any, maximum: int) -> str:
     return str(value or "").strip()[:maximum]
+
+
+def _label_map(value: Any, title: str) -> dict[str, str]:
+    """A ``{key: label}`` map for section/platform renaming.
+
+    Empty values are dropped so a cleared field falls back to the built-in
+    label instead of rendering a blank navigation item.
+    """
+    if value in (None, ""):
+        return {}
+    if not isinstance(value, dict):
+        raise PreferenceError(f"{title} باید نگاشت «کلید: متن» باشد.")
+    result: dict[str, str] = {}
+    for key, text in value.items():
+        name = _text(key, 40)
+        label = _text(text, 60)
+        if name and label:
+            result[name] = label
+        if len(result) >= 60:
+            break
+    return result
 
 
 def normalize(payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -104,6 +134,16 @@ def normalize(payload: dict[str, Any] | None) -> dict[str, Any]:
     prefs["brand_name"] = _text(
         payload.get("brand_name") or DEFAULT_PREFERENCES["brand_name"], 64
     ) or DEFAULT_PREFERENCES["brand_name"]
+    prefs["brand_tagline"] = _text(payload.get("brand_tagline"), 120)
+    prefs["logo_path"] = _text(payload.get("logo_path"), 512)
+    prefs["welcome_text"] = _text(payload.get("welcome_text"), 600)
+    prefs["support_contact"] = _text(payload.get("support_contact"), 120)
+    prefs["section_labels"] = _label_map(
+        payload.get("section_labels"), "برچسب بخش‌ها"
+    )
+    prefs["platform_names"] = _label_map(
+        payload.get("platform_names"), "نام پلتفرم‌ها"
+    )
     template = _text(payload.get("message_template"), 500)
     if template and "{text}" not in template:
         raise PreferenceError("قالب پیام باید شامل {text} باشد.")
@@ -163,6 +203,30 @@ def palette(prefs: dict[str, Any]) -> dict[str, str]:
     if prefs.get("background"):
         base["bg"] = str(prefs["background"])
     return base
+
+
+def section_label(prefs: dict[str, Any], key: str, default: str = "") -> str:
+    """Owner's label for a screen/panel, or the built-in one."""
+    labels = prefs.get("section_labels") or {}
+    return str(labels.get(key) or "").strip() or default
+
+
+def platform_name(prefs: dict[str, Any], platform: str, default: str = "") -> str:
+    """Owner's display name for a platform (telegram/instagram/…)."""
+    names = prefs.get("platform_names") or {}
+    return str(names.get(platform) or "").strip() or default or platform
+
+
+def brand_header(prefs: dict[str, Any]) -> dict[str, str]:
+    """The one dict every screen reads its brand strings from."""
+    return {
+        "app_title": str(prefs.get("app_title") or DEFAULT_PREFERENCES["app_title"]),
+        "brand_name": str(prefs.get("brand_name") or DEFAULT_PREFERENCES["brand_name"]),
+        "tagline": str(prefs.get("brand_tagline") or ""),
+        "logo_path": str(prefs.get("logo_path") or ""),
+        "support_contact": str(prefs.get("support_contact") or ""),
+        "welcome_text": str(prefs.get("welcome_text") or ""),
+    }
 
 
 def decorate_text(text: str, prefs: dict[str, Any]) -> str:

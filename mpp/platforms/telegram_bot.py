@@ -127,19 +127,26 @@ class TelegramBotAdapter(BaseAdapter):
     def _url(self, method: str) -> str:
         return f"{self.api_base}/bot{urllib.parse.quote(self.token, safe='')}/{method}"
 
-    def _open(self, request: urllib.request.Request):
+    def _open(self, request: urllib.request.Request, timeout: int | None = None):
         """One place where the wire is opened (proxy-aware, else unchanged)."""
         if self.require_proxy and not self.wire_ready():
             raise ProxyUnavailable(
                 "the required local tunnel listener is not reachable; "
                 "no direct connection is attempted"
             )
+        value = max(2, int(timeout if timeout is not None else self.timeout))
         if self._opener is not None:
-            return self._opener.open(request, timeout=self.timeout)
-        return urllib.request.urlopen(request, timeout=self.timeout)
+            return self._opener.open(request, timeout=value)
+        return urllib.request.urlopen(request, timeout=value)
+
+    #: A menu tap must fail fast, not hang for the full send timeout when the
+    #: tunnel is up but its upstream is dead. Long polling asks for its own
+    #: (larger) timeout explicitly.
+    QUICK_TIMEOUT = 12
 
     def _request(self, method: str, fields: dict[str, Any] | None = None,
-                 files: list[tuple[str, str, bytes, str]] | None = None) -> dict[str, Any]:
+                 files: list[tuple[str, str, bytes, str]] | None = None,
+                 timeout: int | None = None) -> dict[str, Any]:
         if files:
             body, content_type = _multipart(fields or {}, files)
             headers = {"Content-Type": content_type}
@@ -150,8 +157,14 @@ class TelegramBotAdapter(BaseAdapter):
         request = urllib.request.Request(
             self._url(method), data=body, headers=headers, method="POST"
         )
+        effective = (
+            int(timeout) if timeout is not None
+            # A file upload legitimately takes longer than a menu tap.
+            else int(self.timeout) if files
+            else min(int(self.timeout), self.QUICK_TIMEOUT)
+        )
         try:
-            with self._open(request) as response:
+            with self._open(request, effective) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", "replace")
@@ -175,7 +188,11 @@ class TelegramBotAdapter(BaseAdapter):
         fields: dict[str, Any] = {"offset": offset, "timeout": timeout, "limit": limit}
         if allowed_updates is not None:
             fields["allowed_updates"] = allowed_updates
-        return await asyncio.to_thread(self._request, "getUpdates", fields)
+        # The HTTP read must outlive Telegram's hold, or every empty long poll
+        # would look like a network failure.
+        return await asyncio.to_thread(
+            self._request, "getUpdates", fields, None, int(timeout) + 15
+        )
 
     async def get_me(self) -> dict[str, Any]:
         payload = await asyncio.to_thread(self._request, "getMe")

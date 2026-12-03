@@ -557,9 +557,15 @@ def _console_payload(app: App) -> dict[str, Any]:
         "gaps": (lambda: app.open_gaps(limit=100), []),
         "links": (lambda: app.links_overview(limit=100), []),
         "unknown": (lambda: app.unknown_rows(limit=100), []),
+        "route_sources": (lambda: app.sources_overview(), []),
+        "platform_health": (lambda: app.platform_health(), []),
     }
     for name, (reader, default) in readers.items():
         sections[name] = read(name, reader, default)
+    sections["route_summary"] = read(
+        "route_summary", lambda: app.routes.summary(),
+        {"routes": 0, "active_routes": 0, "destinations": 0, "by_platform": {}},
+    )
 
     def sub_bots() -> list[dict[str, Any]]:
         rows = app.sub_bots.list_bots()
@@ -589,6 +595,11 @@ def _console_payload(app: App) -> dict[str, Any]:
     sections["preferences"] = read(
         "preferences", lambda: ui_preferences.load(app.db), {}
     )
+    # The Persian labels travel with the data so the browser keeps no table of
+    # its own and can never drift from the desktop/Studio wording.
+    from .fa_labels import labels_payload
+
+    sections["labels"] = labels_payload()
 
     sections["active_tunnel"] = read(
         "active_tunnel", lambda: app.tunnel_profiles.active_profile(), None
@@ -1415,55 +1426,6 @@ class DashboardServer:
                         )
                     elif action == "chain-run":
                         result = app.repetition.run_cycle(int(data["chain_id"]))
-                    elif action == "route-create":
-                        result = app.routes.create(
-                            str(data.get("title") or ""),
-                            source_channel=str(data.get("source_channel") or ""),
-                            customer_id=(
-                                int(data["customer_id"])
-                                if data.get("customer_id") else None
-                            ),
-                            publication_type=str(
-                                data.get("publication_type") or "channel_post"
-                            ),
-                            enabled=bool(data.get("enabled", True)),
-                            actor=actor,
-                        )
-                    elif action == "route-toggle":
-                        result = app.toggle_publish_route(
-                            int(data["route_id"]),
-                            bool(data.get("enabled", True)),
-                            actor=actor,
-                        )
-                    elif action == "route-remove":
-                        result = {
-                            "removed": app.routes.delete(int(data["route_id"]), actor=actor)
-                        }
-                    elif action == "route-health":
-                        result = {"changed": app.routes.refresh_health()}
-                    elif action == "route-destination":
-                        result = app.add_route_destination(
-                            int(data["route_id"]),
-                            str(data["platform"]),
-                            str(data.get("destination_type") or "channel"),
-                            str(data.get("external_id") or ""),
-                            title=str(data.get("title") or ""),
-                            actor=actor,
-                        )
-                    elif action == "route-destination-toggle":
-                        result = {
-                            "updated": app.routes.set_destination_enabled(
-                                int(data["route_destination_id"]),
-                                bool(data.get("enabled", True)),
-                                actor=actor,
-                            )
-                        }
-                    elif action == "route-destination-remove":
-                        result = {
-                            "removed": app.routes.remove_destination(
-                                int(data["route_destination_id"]), actor=actor
-                            )
-                        }
                     elif action == "onboarding-policy":
                         result = app.onboarding.set_policy(
                             chat_ref=str(data.get("chat_ref") or ""),
@@ -1566,6 +1528,68 @@ class DashboardServer:
                         )
                         self._json({"ok": True, "task": record["id"]})
                         return
+                    elif action == "route-create":
+                        result = app.routes.create(
+                            str(data.get("title") or ""),
+                            source_id=(
+                                int(data["source_id"])
+                                if data.get("source_id") else None
+                            ),
+                            source_channel=str(data.get("source_channel") or ""),
+                            customer_id=(
+                                int(data["customer_id"])
+                                if data.get("customer_id") else None
+                            ),
+                            publication_type=str(
+                                data.get("publication_type") or "channel_post"
+                            ),
+                            enabled=bool(data.get("enabled", True)),
+                            actor=actor,
+                        )
+                    elif action == "route-update":
+                        result = app.routes.update(
+                            int(data["route_id"]),
+                            title=data.get("title"),
+                            enabled=bool(data.get("enabled", True)),
+                            publication_type=data.get("publication_type"),
+                        )
+                    elif action == "route-toggle":
+                        result = app.toggle_publish_route(
+                            int(data["route_id"]),
+                            bool(data.get("enabled", True)),
+                            actor=actor,
+                        )
+                    elif action in {"route-delete", "route-remove"}:
+                        result = {
+                            "removed": app.routes.delete(
+                                int(data["route_id"]), actor=actor
+                            )
+                        }
+                    elif action in {"route-destination-add", "route-destination"}:
+                        result = app.add_route_destination(
+                            int(data["route_id"]),
+                            str(data["platform"]),
+                            str(data.get("destination_type") or "channel"),
+                            str(data["external_id"]),
+                            title=str(data.get("title") or ""),
+                            actor=actor,
+                        )
+                    elif action == "route-destination-remove":
+                        result = {
+                            "removed": app.routes.remove_destination(
+                                int(data["route_destination_id"]), actor=actor
+                            )
+                        }
+                    elif action == "route-destination-toggle":
+                        result = {
+                            "updated": app.routes.set_destination_enabled(
+                                int(data["route_destination_id"]),
+                                bool(data.get("enabled", True)),
+                                actor=actor,
+                            )
+                        }
+                    elif action in {"route-refresh", "route-health"}:
+                        result = {"updated": app.routes.refresh_health()}
                     else:
                         self._json({"error": "not found"}, 404)
                         return

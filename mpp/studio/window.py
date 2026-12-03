@@ -11,7 +11,7 @@ import logging
 from typing import Any
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent
+from PySide6.QtGui import QAction, QCloseEvent, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -151,17 +151,17 @@ class MainWindow(QMainWindow):
 
         brand_row = QHBoxLayout()
         brand_row.setSpacing(10)
-        logo = QLabel()
-        logo.setPixmap(icons.app_icon(34).pixmap(36, 36))
-        brand_row.addWidget(logo)
+        self._logo = QLabel()
+        self._logo.setPixmap(icons.app_icon(34).pixmap(36, 36))
+        brand_row.addWidget(self._logo)
         brand_text = QVBoxLayout()
         brand_text.setSpacing(0)
-        brand = QLabel(theme.APP_TITLE)
-        brand.setObjectName("SidebarBrand")
-        brand_text.addWidget(brand)
-        subtitle = QLabel(theme.APP_SUBTITLE)
-        subtitle.setObjectName("SidebarSub")
-        brand_text.addWidget(subtitle)
+        self._brand = QLabel(theme.APP_TITLE)
+        self._brand.setObjectName("SidebarBrand")
+        brand_text.addWidget(self._brand)
+        self._brand_sub = QLabel(theme.APP_SUBTITLE)
+        self._brand_sub.setObjectName("SidebarSub")
+        brand_text.addWidget(self._brand_sub)
         brand_row.addLayout(brand_text, 1)
         layout.addLayout(brand_row)
         layout.addSpacing(18)
@@ -230,7 +230,31 @@ class MainWindow(QMainWindow):
             button.style().unpolish(button)
             button.style().polish(button)
 
+    def _apply_branding(self, snapshot: dict[str, Any]) -> None:
+        """Every title and label comes from the owner's preferences."""
+        from .. import ui_preferences
+
+        prefs = (snapshot.get("console") or {}).get("preferences") or {}
+        if not isinstance(prefs, dict):
+            return
+        header = ui_preferences.brand_header(prefs)
+        self.setWindowTitle(f"{header['brand_name']} — {header['app_title']}")
+        self._brand.setText(header["brand_name"])
+        self._brand_sub.setText(header["tagline"] or theme.APP_SUBTITLE)
+        for key, default_title, _icon in NAV_ITEMS:
+            button = self._buttons.get(key)
+            if button is not None:
+                button.setText(ui_preferences.section_label(prefs, key, default_title))
+        logo_path = header["logo_path"]
+        if logo_path:
+            pixmap = QPixmap(logo_path)
+            if not pixmap.isNull():
+                self._logo.setPixmap(
+                    pixmap.scaled(36, 36, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                )
+
     def _on_data(self, snapshot: dict[str, Any]) -> None:
+        self._apply_branding(snapshot)
         for page in self._pages.values():
             if not hasattr(page, "apply"):
                 continue

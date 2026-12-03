@@ -331,8 +331,11 @@ def scan_account(config, *, limit: int = 0, include_channels: bool = True,
         _require_config(config)  # fail closed without api_id/api_hash
     except SessionNotConfigured as exc:
         raise SessionNotConfigured(
-            "api_id و api_hash تلگرام تنظیم نشده است؛ در همین صفحه بخش «اعتبارنامهٔ API» "
-            "یک جفت اضافه کن (از my.telegram.org → API development tools) و بعد وارد شو"
+            "ورود به اکانت نیاز به شناسهٔ اپلیکیشن تلگرام دارد و این یک تنظیم یک‌بارهٔ "
+            "مالک است (نه مشتری): فعال‌سازی در پنل «اعتبارنامه‌های API» یا با "
+            "`python -m mpp credentials add --label app --api-id … --api-hash …` "
+            "(جفت را از my.telegram.org → API development tools بگیر). پس از آن، "
+            "هر مشتری فقط شماره و کد تأیید را وارد می‌کند."
         ) from exc
     return asyncio.run(
         _scan(

@@ -148,6 +148,45 @@ async def _run_app(app: App) -> None:
         task.cancel()
 
 
+def cmd_autostart(args, config: AppConfig) -> int:
+    """Start the bot hidden at Windows login (current user, no admin)."""
+    from .security import autostart
+
+    action = str(getattr(args, "action", "status") or "status")
+    try:
+        if action == "enable":
+            exe = Path(args.exe) if getattr(args, "exe", "") else None
+            result = autostart.enable(
+                config.root, exe,
+                arguments=str(getattr(args, "arguments", "") or autostart.DEFAULT_ARGS),
+            )
+        elif action == "disable":
+            result = autostart.disable()
+        else:
+            result = autostart.status()
+    except (autostart.AutostartError, OSError) as exc:
+        print(f"autostart: {exc}")
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    if action == "enable":
+        print("autostart enabled: bot starts hidden at Windows login")
+        print(f"  launcher: {result['path']}")
+        print(f"  command:  {result['exe']} {result['arguments']}")
+    elif action == "disable":
+        print(
+            "autostart removed" if result.get("removed")
+            else "autostart was not set"
+        )
+    else:
+        print("autostart: " + ("enabled" if result.get("enabled") else "disabled"))
+        if result.get("enabled"):
+            print(f"  launcher: {result['path']}")
+            print(f"  command:  {result.get('exe', '')} {result.get('arguments', '')}")
+    return 0
+
+
 def cmd_status(args, config: AppConfig) -> int:
     app = App(config)
     try:
@@ -2612,6 +2651,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.set_defaults(func=cmd_run)
     _jsonable(sub.add_parser("status", help="show status")).set_defaults(func=cmd_status)
+
+    auto = sub.add_parser(
+        "autostart", help="start the bot hidden when Windows starts (this user)"
+    )
+    auto_sub = auto.add_subparsers(dest="action", required=True)
+    auto_enable = _jsonable(auto_sub.add_parser("enable", help="create the login entry"))
+    auto_enable.add_argument("--exe", default="", help="app path (default: installed mpp.exe)")
+    auto_enable.add_argument(
+        "--arguments", default="run --confirm-live",
+        help="service arguments (default: run --confirm-live)",
+    )
+    auto_enable.set_defaults(func=cmd_autostart)
+    _jsonable(auto_sub.add_parser("disable", help="remove the login entry")) \
+        .set_defaults(func=cmd_autostart)
+    _jsonable(auto_sub.add_parser("status", help="show the login entry")) \
+        .set_defaults(func=cmd_autostart)
 
     canary = sub.add_parser(
         "canary-test",

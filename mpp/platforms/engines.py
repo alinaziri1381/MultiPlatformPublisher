@@ -125,6 +125,11 @@ class TelegramPlatformAdapter(BasePlatformAdapter):
         return _passthrough(content, target_type)
 
     async def publish(self, content: ProcessedMedia, destination: str) -> DeliveryResult:
+        if content.operation == "story":
+            return DeliveryResult.needs_review(
+                "STORY_NOT_SUPPORTED",
+                "Telegram Bot API has no story publishing method",
+            )
         if self.inner is None:
             return DeliveryResult.needs_review(
                 "ADAPTER_UNAVAILABLE", "Telegram engine has no transport configured"
@@ -200,10 +205,25 @@ class InstagramPlatformAdapter(BasePlatformAdapter):
 
     def _credentials(self, account_config: dict[str, Any] | None = None) -> tuple[str, str]:
         merged = {**self.account_config, **dict(account_config or {})}
-        return (
-            str(merged.get("access_token") or "").strip(),
-            str(merged.get("ig_user_id") or merged.get("user_id") or "").strip(),
+        token = (
+            merged.get("access_token")
+            or getattr(self.config, "access_token", "")
+            or ""
         )
+        user = (
+            merged.get("ig_user_id")
+            or merged.get("user_id")
+            or getattr(self.config, "ig_user_id", "")
+            or ""
+        )
+        return (str(token).strip(), str(user).strip())
+
+    def _graph_base(self) -> str:
+        base = str(
+            getattr(self.config, "graph_base", "") or "https://graph.facebook.com"
+        ).rstrip("/")
+        version = str(getattr(self.config, "graph_version", "") or "v21.0").strip("/")
+        return f"{base}/{version}"
 
     def authenticate(self, account_config: dict[str, Any] | None = None) -> bool:
         token, user = self._credentials(account_config)
@@ -259,10 +279,16 @@ class InstagramPlatformAdapter(BasePlatformAdapter):
                 "Instagram Stories need an image/video; a text card must be rendered first",
             )
         if not content.public_url:
+            if not self.allow_staging:
+                return DeliveryResult.needs_review(
+                    "BLOCKED_BY_STORAGE_POLICY",
+                    "Instagram Graph API needs a public media_url; external staging "
+                    "is disabled, so the 9:16 asset stays local",
+                )
             return DeliveryResult.needs_review(
-                "BLOCKED_BY_STORAGE_POLICY",
-                "Instagram Graph API needs a public media_url; external staging is "
-                "disabled, so the 9:16 asset stays local",
+                "PUBLIC_URL_REQUIRED",
+                "Instagram Graph API needs a public media_url; set "
+                "instagram.staging_base_url to the CDN/S3 prefix that mirrors data/media",
             )
         try:
             creation = await asyncio.to_thread(
@@ -313,7 +339,7 @@ class InstagramPlatformAdapter(BasePlatformAdapter):
         }
         data = urllib.parse.urlencode(payload).encode()
         request = urllib.request.Request(
-            f"{self.GRAPH}/{urllib.parse.quote(str(user))}/media",
+            f"{self._graph_base()}/{urllib.parse.quote(str(user))}/media",
             data=data, method="POST",
         )
         with urllib.request.urlopen(request, timeout=60) as response:
@@ -325,7 +351,7 @@ class InstagramPlatformAdapter(BasePlatformAdapter):
             {"access_token": token, "creation_id": creation_id}
         ).encode()
         request = urllib.request.Request(
-            f"{self.GRAPH}/{urllib.parse.quote(str(user))}/media_publish",
+            f"{self._graph_base()}/{urllib.parse.quote(str(user))}/media_publish",
             data=data, method="POST",
         )
         with urllib.request.urlopen(request, timeout=60) as response:

@@ -3,14 +3,21 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 from ..logging_setup import redact_text
+from ..membership import GATE_MARKUP, GATE_TEXT, MembershipGate
 
 log = logging.getLogger(__name__)
+
+# A real Bot API token. Anything else can never send a picture, so the welcome
+# path never opens the wire (the plain HTML still answers).
+BOT_TOKEN_RE = re.compile(r"^\d{3,}:[A-Za-z0-9_-]{20,}$")
 
 # --------------------------------------------------------------- help us gift
 # A manual promotional reference code, not a coupon: nothing here validates,
@@ -238,6 +245,8 @@ class AdminBot:
         from .control_panel import ControlPanel
 
         self.control_panel = ControlPanel(self)
+        # Forced channel membership for everyone who is not an admin.
+        self.membership = MembershipGate(self._call)
 
     def _url(self, method: str) -> str:
         return f"{self.api_base}/bot{urllib.parse.quote(self.token, safe='')}/{method}"
@@ -309,6 +318,141 @@ class AdminBot:
             return int((result or {}).get("result", {}).get("message_id") or 0) or None
         except (TypeError, ValueError):
             return None
+
+    def _branding_transport(
+        self,
+    ) -> Callable[..., dict[str, Any]] | None:
+        """Multipart-capable Bot API call for the welcome banner (or ``None``)."""
+        if not BOT_TOKEN_RE.match(str(self.token or "")):
+            return None
+        from ..platforms.telegram_bot import TelegramBotAdapter
+
+        adapter = TelegramBotAdapter(
+            self.token, self.api_base, timeout=self.timeout,
+            proxy_url=self.proxy_url, require_proxy=self.require_proxy,
+        )
+
+        def call(
+            method: str,
+            fields: dict[str, Any] | None = None,
+            files: list[tuple[str, str, bytes, str]] | None = None,
+        ) -> dict[str, Any]:
+            return adapter._request(method, fields or {}, files=files)
+
+        return call
+
+    async def send_welcome(self, chat_id: int | str, text: str,
+                           reply_markup: dict[str, Any] | None = None) -> None:
+        """The branded greeting: the same banner and HTML every sub-bot sends.
+
+        Both come from :mod:`mpp.branding`, so the main bot's customer section
+        and a sub-bot look identical. If the picture cannot be sent (no banner
+        on disk, a refused upload, the required tunnel down) the very same HTML
+        is sent as a text message: the greeting is never half-delivered.
+        """
+        from ..branding import deliver_welcome, plain_text
+
+        transport = self._branding_transport()
+        delivered = False
+        if transport is not None:
+            try:
+                delivered = await asyncio.to_thread(
+                    deliver_welcome, transport, chat_id,
+                    app=self.app, text=text, markup=reply_markup,
+                    key=f"bot:{self.account_id or 0}",
+                )
+            except Exception as exc:  # noqa: BLE001 - the greeting must arrive
+                log.warning("welcome banner failed: %s", exc)
+        if not delivered:
+            sent = await self.send(
+                chat_id, text, reply_markup=reply_markup, parse_mode="HTML"
+            )
+            if sent is None:
+                # Telegram refused the entities (or the wire failed): the same
+                # greeting without tags is still a readable welcome.
+                await self.send(chat_id, plain_text(text), reply_markup=reply_markup)
+
+    @staticmethod
+    def _receipt_caption(receipt: dict[str, Any], via: str = "") -> str:
+        submitted = receipt.get("submitted_at")
+        stamp = submitted.strftime("%Y-%m-%d %H:%M") if submitted else "—"
+        username = str(receipt.get("telegram_username") or "")
+        lines = [
+            "🧾 رسید پرداخت جدید",
+            f"👤 {receipt.get('full_name') or '—'}",
+            f"یوزرنیم: {'@' + username if username else '—'}",
+            f"شناسه عددی: {receipt.get('telegram_user_id') or '—'}",
+            f"پلن: {receipt.get('plan_name') or '—'} | "
+            f"مبلغ: {int(receipt.get('amount_toman') or 0):,} تومان",
+            f"تاریخ ارسال: {stamp}",
+        ]
+        if via:
+            lines.append(f"از ربات: @{via}")
+        lines.append("وضعیت: در انتظار بررسی")
+        return "\n".join(lines)[:1024]
+
+    def _card_call(self, method: str, payload: dict[str, Any]) -> int:
+        """One owner-facing card call; ``0`` means it did not land."""
+        payload["reply_markup"] = json.dumps(
+            payload["reply_markup"], ensure_ascii=False
+        )
+        try:
+            result = self._call(method, payload)
+        except Exception as exc:  # noqa: BLE001 - the text fallback runs next
+            log.warning("receipt card %s failed: %s", method, exc)
+            return 0
+        try:
+            return int((result or {}).get("result", {}).get("message_id") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def send_receipt_card(
+        self, receipt: dict[str, Any], *, via: str = ""
+    ) -> list[int]:
+        """Send a receipt bought in *any* bot to every owner chat.
+
+        This is the single review card: the photo, the facts and the two
+        buttons. The picture is re-sent by ``file_id`` (no download), with a
+        plain-text copy when Telegram refuses it, so an approval is never lost
+        because of one bad image.
+        """
+        admins = sorted(int(value) for value in (self.admin_ids or []))
+        if not admins or not receipt or not receipt.get("id"):
+            return []
+        caption = self._receipt_caption(receipt, via)
+        keyboard = {"inline_keyboard": [[
+            {
+                "text": "✅ تایید و فعال‌سازی فوری",
+                "callback_data": f"adm:pay:ok:{receipt['id']}",
+            },
+            {
+                "text": "❌ رد فیش",
+                "callback_data": f"adm:pay:no:{receipt['id']}",
+            },
+        ]]}
+        delivered: list[int] = []
+        for admin_id in admins:
+            message_id = 0
+            file_id = str(receipt.get("file_id") or "")
+            if file_id:
+                message_id = self._card_call("sendPhoto", {
+                    "chat_id": admin_id, "photo": file_id,
+                    "caption": caption, "reply_markup": keyboard,
+                })
+            if not message_id:
+                message_id = self._card_call("sendMessage", {
+                    "chat_id": admin_id, "text": caption, "reply_markup": keyboard,
+                })
+            if not message_id:
+                continue
+            delivered.append(admin_id)
+            try:
+                self.app.payments.mark_admin_message(
+                    int(receipt["id"]), admin_id, message_id
+                )
+            except Exception:  # noqa: BLE001 - the card is already visible
+                log.debug("could not remember the receipt card", exc_info=True)
+        return delivered
 
     async def edit_caption(self, chat_id: int | str, message_id: int, caption: str,
                            reply_markup: dict[str, Any] | None = None) -> bool:
@@ -779,6 +923,23 @@ class AdminBot:
 
     async def handle_update(self, update: dict[str, Any]) -> None:
         callback = update.get("callback_query")
+        if callback:
+            chat_id = ((callback.get("message") or {}).get("chat") or {}).get("id")
+            user = callback.get("from") or {}
+            user_id = user.get("id")
+            data = str(callback.get("data") or "")
+            if chat_id and user_id and not self._allowed(user_id):
+                if data == "join:check":
+                    await self._answer(str(callback.get("id") or ""), "")
+                    if self.membership.check(user_id, refresh=True):
+                        await self.control_panel.start(chat_id, user_id, user=user)
+                    else:
+                        await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
+                    return
+                if self.membership.check(user_id) is False:
+                    await self._answer(str(callback.get("id") or ""), "")
+                    await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
+                    return
         if callback and await self.control_panel.handle_callback(callback):
             return
         if callback:
@@ -789,6 +950,13 @@ class AdminBot:
         chat_id = message.get("chat", {}).get("id")
         sender = message.get("from") or {}
         user_id = sender.get("id")
+        if chat_id and user_id and not self._allowed(user_id):
+            # One gate for every customer entry point: /start, the Help Us
+            # flow, receipts and the assistant all sit behind the channel.
+            opening = str(message.get("text") or "").strip().startswith("/start")
+            if self.membership.check(user_id, refresh=opening) is False:
+                await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
+                return
         if chat_id and user_id and message.get("contact"):
             if await self.control_panel.handle_contact(chat_id, user_id, message):
                 return

@@ -223,7 +223,7 @@ def test_unknown_result_manager_resolution_and_admin_bot_buttons(app, source_id,
     async def fake_answer(cb_id, text):
         answered.append(text)
 
-    async def fake_send(chat_id, text, reply_markup=None):
+    async def fake_send(chat_id, text, reply_markup=None, parse_mode=None):
         sent.append((text, reply_markup))
 
     bot._answer = fake_answer  # type: ignore[method-assign]
