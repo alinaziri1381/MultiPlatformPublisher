@@ -131,3 +131,9 @@ python -m mpp gui
 <sub>MIT © علی نظیری · ساخته‌شده برای ویندوز ۱۰/۱۱ · <a href="LICENSE">مجوز</a></sub>
 
 </div>
+
+---
+
+<div align="center">
+<sub>ساخته شده با عشق برای جامعه فارسی زبانان ♥</sub>
+</div>
