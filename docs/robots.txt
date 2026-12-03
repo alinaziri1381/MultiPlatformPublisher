@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://alinaziri1381.github.io/MultiPlatformPublisher/sitemap.xml
