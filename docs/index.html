@@ -82,9 +82,10 @@
     animation:floor 14s linear infinite}
   @keyframes floor{to{background-position:0 64px,64px 0}}
   .badges{display:flex;gap:9px;flex-wrap:wrap;justify-content:center;margin-bottom:22px}
-  .badge{font-size:12px;font-weight:600;padding:7px 13px;border-radius:999px;color:var(--muted);
+  .badge{display:inline-flex;align-items:center;font-size:12px;font-weight:600;padding:7px 13px;border-radius:999px;color:var(--muted);
     background:rgba(255,255,255,.045);border:1px solid var(--line);backdrop-filter:blur(8px)}
   .badge.ok{color:var(--good);border-color:rgba(52,211,153,.32);background:rgba(52,211,153,.07)}
+  .badge.ok::before{content:"✓";margin-inline-end:6px;font-weight:900;font-size:11px}
   h1{font-size:clamp(30px,5.2vw,58px);font-weight:900;line-height:1.24;margin:0 0 18px;letter-spacing:-.5px}
   h1 .grad{background:linear-gradient(110deg,var(--accent3),var(--accent) 35%,var(--accent2) 70%,var(--good));
     -webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 8px 26px rgba(91,140,255,.28))}
@@ -296,9 +297,9 @@
   <div class="floor" aria-hidden="true"></div>
   <div class="container">
     <div class="badges">
-      <span class="badge ok">✓ بدون Telethon</span>
-      <span class="badge ok">✓ بدون api_id / api_hash</span>
-      <span class="badge ok">✓ بدون Session</span>
+      <span class="badge ok">بدون Telethon</span>
+      <span class="badge ok">بدون api_id / api_hash</span>
+      <span class="badge ok">بدون Session</span>
       <span class="badge">Local-First</span>
       <span class="badge">Windows 10/11</span>
     </div>
