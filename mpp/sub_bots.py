@@ -1195,7 +1195,7 @@ class SubBotService:
         # name, bio and about that already landed.
         photo_error = ""
         photo_path = str(profile.get("photo") or "").strip() or brand_photo_path(
-            self.app
+            self.app, account_id
         )
         if photo_path:
             try:

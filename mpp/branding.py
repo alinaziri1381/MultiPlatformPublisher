@@ -34,6 +34,9 @@ CHANNEL_URL = "https://t.me/atuoforw"
 # Both live next to the database after ``ensure_brand_assets`` seeds them.
 BRAND_BANNER_NAME = "branding/welcome-banner.jpg"
 BRAND_PHOTO_NAME = "branding/subbot-profile.jpg"
+# The car photos a sub-bot wears, one per bot; the single avatar above is only
+# the fallback for a build that ships without this set.
+BRAND_AVATAR_DIR = "branding/avatars"
 
 # Telegram refuses a caption longer than 1024 characters; the welcome rides as
 # one, so the editor refuses more instead of silently cutting the text.
@@ -142,6 +145,19 @@ def ensure_brand_assets(data_dir: Any) -> list[str]:
                 continue
             shutil.copyfile(origin, destination)
             copied.append(Path(name).name)
+        # The car photos each sub-bot wears ship as a folder, so a fresh
+        # install has one picture per bot instead of a single shared avatar.
+        folder = Path(BRAND_AVATAR_DIR).name
+        avatar_source = source / folder
+        if avatar_source.is_dir():
+            avatar_target = Path(data_dir) / BRAND_AVATAR_DIR
+            avatar_target.mkdir(parents=True, exist_ok=True)
+            for origin in sorted(avatar_source.glob("*.jpg")):
+                destination = avatar_target / origin.name
+                if destination.exists():
+                    continue
+                shutil.copyfile(origin, destination)
+                copied.append(f"{folder}/{origin.name}")
     except OSError:
         log.warning("could not seed the branding assets", exc_info=True)
     return copied
@@ -155,8 +171,31 @@ def _brand_path(app: Any, name: str) -> str:
     return str(path) if path.is_file() else ""
 
 
-def brand_photo_path(app: Any) -> str:
-    """The official avatar that ships beside the database, if it is there."""
+def brand_avatar_paths(app: Any) -> list[str]:
+    """The shipped car photos, sorted, that the sub-bots wear in turn."""
+    data_dir = getattr(getattr(app, "config", None), "data_dir", None)
+    if data_dir is None:
+        return []
+    folder = Path(data_dir) / BRAND_AVATAR_DIR
+    if not folder.is_dir():
+        return []
+    return [str(path) for path in sorted(folder.glob("*.jpg"))]
+
+
+def brand_photo_path(app: Any, account_id: Any = 0) -> str:
+    """The picture a sub-bot wears: its own car photo, or the single avatar.
+
+    Every sub-bot takes one picture from the shipped set by ``account_id``, so
+    a gallery of bots does not show the same car on all of them; a build
+    without the set keeps the single official avatar.
+    """
+    avatars = brand_avatar_paths(app)
+    if avatars:
+        try:
+            index = abs(int(account_id or 0))
+        except (TypeError, ValueError):
+            index = 0
+        return avatars[index % len(avatars)]
     return _brand_path(app, BRAND_PHOTO_NAME)
 
 

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
+from mpp.branding import BRAND_AVATAR_DIR
 from mpp.sub_bots import (
     DEFAULT_PROFILE,
     PROFILE_PHOTO_MAX_BYTES,
@@ -63,7 +65,9 @@ def test_new_sub_bot_is_given_the_official_profile(app, monkeypatch):
     uploaded = next(
         item for item in recorder.calls if item["method"] == "setMyProfilePhoto"
     )
-    assert uploaded["files"][0][1] == "subbot-profile.jpg"
+    avatar = uploaded["files"][0][1]
+    assert avatar != "subbot-profile.jpg"
+    assert (Path(app.config.data_dir) / BRAND_AVATAR_DIR / avatar).is_file()
     assert recorder.fields("setMyName")["name"] == DEFAULT_PROFILE["name"]
     assert (
         recorder.fields("setMyShortDescription")["short_description"]

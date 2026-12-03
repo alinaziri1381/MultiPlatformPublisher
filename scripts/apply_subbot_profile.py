@@ -17,7 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mpp.app import App  # noqa: E402
 from mpp.config import load_config  # noqa: E402
 from mpp.sub_bots import (  # noqa: E402
-    BRAND_PHOTO_NAME,
     DEFAULT_PROFILE,
     SubBotService,
 )
@@ -29,13 +28,15 @@ def main() -> int:
     parser.add_argument(
         "--photo",
         default="",
-        help="Override the avatar path (default: <data>/branding/subbot-profile.jpg)",
+        help="One avatar for every bot (default: each bot's own car photo)",
     )
     args = parser.parse_args()
 
     config = load_config(Path(args.config))
-    photo = args.photo or str(Path(config.data_dir) / BRAND_PHOTO_NAME)
-    if not Path(photo).is_file():
+    # Empty means "the shipped picture for this bot": each sub-bot then wears
+    # its own car from <data>/branding/avatars instead of one shared avatar.
+    photo = str(args.photo or "").strip()
+    if photo and not Path(photo).is_file():
         print(f"missing avatar: {photo}")
         return 2
 

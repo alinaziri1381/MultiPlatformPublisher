@@ -54,6 +54,8 @@ GUI_DATAS = [
     (str(ROOT / "config" / "settings.example.toml"), "config"),
     # Command-center design assets (served by mpp.dashboard).
     (str(ROOT / "mpp" / "admin" / "assets"), "mpp/admin/assets"),
+    # Welcome banner and the car photos each sub-bot wears on its profile.
+    (str(ROOT / "assets" / "branding"), "assets/branding"),
 ]
 # Ship the tunnel core when the owner placed it in tools/ (xray.exe or
 # sing-box.exe). Without it the app explains exactly which path is missing.
