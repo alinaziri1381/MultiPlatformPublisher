@@ -252,7 +252,7 @@ class ControlPanel:
     def _profile_complete(customer: dict[str, Any]) -> bool:
         name = str(customer.get("display_name") or "").strip()
         phone = str(customer.get("phone_number") or "").strip()
-        placeholder = not name or name.startswith("@") or name.startswith("کاربر ")
+        placeholder = not name or name.startswith(("@", "کاربر "))
         return bool(phone and not placeholder)
 
     async def _identity_gate(
@@ -260,7 +260,7 @@ class ControlPanel:
         customer: dict[str, Any],
     ) -> None:
         name = str(customer.get("display_name") or "").strip()
-        needs_name = not name or name.startswith("@") or name.startswith("کاربر ")
+        needs_name = not name or name.startswith(("@", "کاربر "))
         if needs_name:
             self._remember(user_id, kind="identity_name")
             await self.bot.send(
@@ -1308,11 +1308,19 @@ class ControlPanel:
     # ------------------------------------------------------------------ admin
 
     async def _login_view(self, chat_id: Any, message_id: Any) -> None:
+        # A pair added after startup (panel, dashboard or CLI) must serve the
+        # next login without restarting the engine.
+        try:
+            self.app.apply_stored_api_pair()
+        except Exception:  # the view must render regardless
+            log.warning("could not refresh the app API pair", exc_info=True)
         sessions = self.app.sessions.list_sessions()
         lines = [
             "🔑 ورود مستقیم به اکانت تلگرام",
-            "فقط شمارهٔ موبایل و کد تأیید لازم است؛ api_id/api_hash از اعتبارنامهٔ "
-            "فعال سیستم به‌صورت خودکار استفاده می‌شود.",
+            (
+                "فقط شمارهٔ موبایل و کد تأیید لازم است؛ api_id/api_hash از اعتبارنامهٔ "
+                "فعال سیستم به‌صورت خودکار استفاده می‌شود."
+            ),
             "",
         ]
         if sessions:
@@ -1473,8 +1481,8 @@ class ControlPanel:
         if flow is not None:
             try:
                 await self.app.sessions.cancel_login(int(flow["account_id"]))
-            except Exception:  # noqa: BLE001 - local cancel is best effort
-                pass
+            except Exception:  # local cancel is best effort
+                log.warning("could not cancel login", exc_info=True)
         await self._login_view(chat_id, message_id)
 
     async def handle_auth_text(

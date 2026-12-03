@@ -60,13 +60,21 @@ def person_label(
     return name if not extras else f"{name} ({' · '.join(extras)})"
 
 
+def _getter(source: Any):
+    """One field accessor for dict rows and object/ORM rows alike."""
+    if isinstance(source, dict):
+        return source.get
+
+    def get(key: str, default: Any = "") -> Any:
+        return getattr(source, key, default)
+
+    return get
+
+
 def customer_label(customer: Any) -> str:
     if customer is None:
         return "مشتری بدون نام"
-    if isinstance(customer, dict):
-        get = customer.get
-    else:
-        get = lambda key, default="": getattr(customer, key, default)  # noqa: E731
+    get = _getter(customer)
     return person_label(
         get("display_name") or get("full_name") or get("name"),
         username=get("telegram_username") or get("username"),
@@ -78,10 +86,7 @@ def customer_label(customer: Any) -> str:
 def helper_label(helper: Any) -> str:
     if helper is None:
         return "همکار بدون نام"
-    if isinstance(helper, dict):
-        get = helper.get
-    else:
-        get = lambda key, default="": getattr(helper, key, default)  # noqa: E731
+    get = _getter(helper)
     return person_label(
         get("full_name") or get("name"),
         username=get("username"),

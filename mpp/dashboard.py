@@ -1330,6 +1330,9 @@ class DashboardServer:
                         result = app.api_credentials.add(
                             str(data["label"]), int(data["api_id"]), str(data["api_hash"])
                         )
+                        # One owner-level pair serves every customer login: use it
+                        # immediately instead of waiting for a restart.
+                        app.apply_stored_api_pair()
                     elif action == "remove-api-credential":
                         result = {
                             "removed": app.api_credentials.delete(int(data["credential_id"]))
@@ -1508,9 +1511,13 @@ class DashboardServer:
                     elif action == "onboarding-verify-all":
                         result = app.onboarding.verify_all(actor=actor)
                     elif action == "session-register":
+                        # Choosing a credential is optional: without one the
+                        # owner's single app pair is used, so a customer login
+                        # never needs api_id/api_hash.
+                        chosen = data.get("credential_id")
                         result = app.sessions.register(
                             str(data["label"]),
-                            credential_id=int(data["credential_id"]),
+                            credential_id=int(chosen) if chosen else None,
                             tunnel_profile_id=(
                                 int(data["tunnel_profile_id"])
                                 if data.get("tunnel_profile_id")

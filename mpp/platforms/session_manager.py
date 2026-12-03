@@ -221,8 +221,9 @@ class SessionManager:
             return int(tg.api_id), str(tg.api_hash)
         raise SessionConfigurationError(
             f"session #{account['id']} has no API pair: attach one with "
-            "`mpp sessions attach-credential <id> --credential-id <id>` "
-            "or configure api_id/api_hash in settings.toml"
+            "`mpp sessions attach-credential <id> --credential-id <id>` or set the "
+            "one-time app pair with `mpp credentials add --label app --api-id … "
+            "--api-hash …`"
         )
 
     def _default_transport(self, profile: dict[str, Any] | None) -> tuple[Any, Any]:
@@ -543,7 +544,7 @@ class SessionManager:
     async def start_login(self, account_id: int, phone: str) -> dict[str, Any]:
         """Send a login code and keep the client open for the next step."""
         account_id = int(account_id)
-        account = self._account(account_id)
+        self._account(account_id)
         number = "".join(ch for ch in str(phone or "") if ch.isdigit() or ch == "+")
         if len(number.lstrip("+")) < 8:
             raise SessionError("شمارهٔ تلفن معتبر نیست")
@@ -563,8 +564,8 @@ class SessionManager:
             self._open.pop(account_id, None)
             try:
                 await client.disconnect()
-            except Exception:  # noqa: BLE001 - best effort cleanup
-                pass
+            except Exception:  # best effort cleanup
+                log.debug("login cleanup disconnect failed", exc_info=True)
             failure = classify_failure(exc)
             self.mark_health(
                 account_id, failure.status, failure.message,
@@ -641,8 +642,8 @@ class SessionManager:
             self._open.pop(account_id, None)
             try:
                 await client.disconnect()
-            except Exception:  # noqa: BLE001 - best effort cleanup
-                pass
+            except Exception:  # best effort cleanup
+                log.debug("login finish disconnect failed", exc_info=True)
 
     async def cancel_login(self, account_id: int) -> bool:
         account_id = int(account_id)
@@ -652,8 +653,8 @@ class SessionManager:
             return False
         try:
             await state["client"].disconnect()
-        except Exception:  # noqa: BLE001 - a dead socket is already closed
-            pass
+        except Exception:  # a dead socket is already closed
+            log.debug("cancel_login disconnect failed", exc_info=True)
         return True
 
     async def login(self, account_id: int, phone: str = "", *,

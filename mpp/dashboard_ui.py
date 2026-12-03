@@ -350,7 +350,7 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
           <div class="body">
             <form class="form" data-form="session-add">
               <div class="field"><label>برچسب</label><input type="text" name="label" required></div>
-              <div class="field"><label>اعتبارنامه</label><select name="credential_id" id="sessionCredential" required></select></div>
+              <div class="field"><label>اعتبارنامه (اختیاری)</label><select name="credential_id" id="sessionCredential"></select></div>
               <div class="field"><label>تونل</label><select name="tunnel_profile_id" id="sessionTunnel"></select></div>
               <button class="btn primary" type="submit">ثبت سشن</button>
             </form>
@@ -1954,9 +1954,13 @@ document.addEventListener('submit',function(e){
       if(created.id) S.route=Number(created.id);
       form.reset();toast('مسیر ساخته شد; حالا مقصدهای ترکیبی را اضافه کن','ok');
     }else if(kind==='route-destination'){
-      const r=await post('/api/console/route-destination',{
-        route_id:Number(val('route_id')),platform:val('platform'),
-        destination_type:val('destination_type'),external_id:val('external_id'),
+      const platform=val('platform'),dtype=val('destination_type');
+      if(platform!=='instagram'&&dtype==='story'){
+        toast('این پلتفرم استوری ندارد؛ برای تلگرام/روبیکا گروه یا کانال انتخاب کن','bad');return;
+      }
+      const r=await post('/api/console/route-destination-add',{
+        route_id:Number(val('route_id')),platform:platform,
+        destination_type:dtype,external_id:val('external_id'),
         title:val('title')
       });
       const item=r.result||{};

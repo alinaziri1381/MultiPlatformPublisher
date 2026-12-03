@@ -168,7 +168,7 @@ def test_step_login_asks_for_two_step_password_only_when_needed(app):
 def test_bot_numpad_enters_a_five_digit_code(app, monkeypatch):
     bot, sent = _bot(app, monkeypatch)
     _credential(app)
-    account = app.sessions.register("bot login", phone="+989120000003")
+    app.sessions.register("bot login", phone="+989120000003")
 
     async def fake_start(account_id, phone):
         return {"id": account_id, "status": "code_sent", "phone_masked": "+98•••3"}
