@@ -1,6 +1,6 @@
 """Self-healing diagnostic assistant for the owner (Persian).
 
-The owner describes a problem in the Studio chat; this module builds a
+The owner describes a problem in the owner chat; this module builds a
 secret-free health report, sends it to the configured OpenAI-compatible model
 together with a small allowlist of *safe repair tools*, executes the tools the
 model asks for, and returns a transcript of what happened. Every executed action

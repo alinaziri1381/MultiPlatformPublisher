@@ -977,7 +977,7 @@ function renderChrome(d){
 }
 
 // Owner branding: names, tagline and every navigation label are editable in
-// Studio → تنظیمات → برندینگ (ui_preferences.section_labels).
+// desktop → ظاهر و برندینگ (ui_preferences.section_labels).
 function applyBranding(prefs){
   const name=document.getElementById('brandName');
   if(name) name.textContent=prefs.brand_name||'MPP v3';

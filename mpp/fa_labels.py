@@ -1,6 +1,6 @@
 """One Persian label table shared by every interface.
 
-The web console, the Studio window, the desktop app, the owner bot and the
+The web console, the desktop app, the owner bot and the
 customer bot all describe the same database statuses. Keeping one table here
 means a status can never be translated two different ways, and the console gets
 the ready labels from ``labels_payload()`` instead of shipping its own copy in

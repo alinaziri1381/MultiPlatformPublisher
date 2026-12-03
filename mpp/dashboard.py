@@ -596,7 +596,7 @@ def _console_payload(app: App) -> dict[str, Any]:
         "preferences", lambda: ui_preferences.load(app.db), {}
     )
     # The Persian labels travel with the data so the browser keeps no table of
-    # its own and can never drift from the desktop/Studio wording.
+    # its own and can never drift from the desktop wording.
     from .fa_labels import labels_payload
 
     sections["labels"] = labels_payload()

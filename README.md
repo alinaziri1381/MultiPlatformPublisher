@@ -53,7 +53,7 @@ python -m mpp dashboard --host 127.0.0.1 --port 8765
 
 ## ۳. مرجع فرمان‌های اصلی CLI
 
-فهرست کامل ۸۶ زیرفرمان با `python -m mpp --help` در دسترس است؛ جدول زیر فرمان‌های روزمره را پوشش می‌دهد.
+فهرست کامل ۸۷ زیرفرمان با `python -m mpp --help` در دسترس است؛ جدول زیر فرمان‌های روزمره را پوشش می‌دهد.
 
 | فرمان | کاربرد |
 |---|---|
@@ -64,7 +64,6 @@ python -m mpp dashboard --host 127.0.0.1 --port 8765
 | `python -m mpp run --confirm-live` | اجرای دائمی زمان‌بند، ربات تلگرام مدیر، حلقه نگهداری و بکاپ خودکار. بدون `--confirm-live` در حالت واقعی، صفر ارسال و صفر پولینگ انجام می‌شود |
 | `python -m mpp dashboard [--host 127.0.0.1] [--port 8765]` | اجرای مرکز عملیات وب فارسی (محلی + خروجی Prometheus در `/metrics`) |
 | `python -m mpp gui` | پنل اضطراری آفلاین ویندوز (Tkinter) برای مواقع قطعی تلگرام |
-| `python -m mpp studio` | اجرای اپ دسکتاپ مستقل MPP Studio (PySide6) |
 | `python -m mpp status` | خلاصه فارسی وضعیت سامانه، نرخ انتشار، تخمین تخلیه و هشدارها |
 | `python -m mpp metrics [--hours 24]` | نمایش متریک‌های تجمیعی و هشدارهای عملیاتی |
 | `python -m mpp doctor` | عیب‌یابی محیط، حالت `WAL`، کلید رمزنگاری، فضای دیسک و آداپتورها |
@@ -180,27 +179,4 @@ MultiPlatformPublisher/
 │   └── windows/                      # اسکریپت‌های نصب و Windows Task Scheduler (بدون Docker/WSL)
 ├── tests/                            # ۶۶۹ تست واحد، یکپارچه، امنیتی، بار و آشوب
 └── docs/                             # ARCHITECTURE.md, RUNBOOK.md, FINAL_PHASE_REPORT.md, phase-0/
-```
-
-## ۸. اپ دسکتاپ مستقل MPP Studio
-
-`mpp/studio` یک رابط PySide6 راست‌به‌چپ با همان دادهٔ زندهٔ هسته است: داشبورد،
-مشتریان، ربات‌ها، دستیار هوشمند، شبکه/تونل، رویدادها و تنظیمات. منطق کسب‌وکار
-همان سرویس‌های `mpp.*` است و UI فقط snapshot می‌خواند.
-
-```powershell
-pip install -e ".[studio]"
-python -m mpp studio
-```
-
-- اگر موتور MPP جای دیگری در حال اجرا باشد، Studio به‌صورت نمایشگر زنده باز می‌شود؛
-  در غیر این صورت خودش قفل موتور را می‌گیرد و scheduler را اجرا می‌کند.
-- بستن پنجره آن را به سینی سیستم می‌برد؛ خروج کامل از منوی tray انجام می‌شود.
-- ساخت نسخهٔ ویندوز:
-
-```powershell
-python -m PyInstaller --noconfirm --clean packaging/studio.spec
-python -m PyInstaller --noconfirm --clean --onefile --windowed `
-  --name MPP-Studio-Setup-1.0.0 --distpath dist --workpath build/studio-installer `
-  --add-data "dist/MPP-Studio;payload" packaging/studio_installer.py
 ```

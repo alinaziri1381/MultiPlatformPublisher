@@ -1945,31 +1945,6 @@ def cmd_recheck_review(args, config: AppConfig) -> int:
     return 0
 
 
-def cmd_studio(args, config: AppConfig) -> int:
-    """Open the standalone PySide6 app (optional ``studio`` extra)."""
-    try:
-        # Dynamic import keeps PySide6 out of the main (non-Studio) PyInstaller
-        # build and turns a missing optional dependency into a clear message.
-        from importlib import import_module
-
-        run = import_module(".studio", __package__).run
-    except ImportError:
-        print(
-            "MPP Studio needs PySide6. Install it with: "
-            "pip install -e .[studio]"
-        )
-        return 1
-    app = App(config)
-    app.init_defaults()
-    try:
-        return run(app)
-    finally:
-        # The window normally shuts the app down (tray/close); cover failures
-        # before the window exists without disposing the app twice.
-        if not getattr(app, "_closed", False):
-            app.close()
-
-
 def cmd_gui(args, config: AppConfig) -> int:
     from .admin.desktop import launch
 
@@ -3048,10 +3023,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="loopback port for the command center (0 = pick a free one)",
     )
     gui.set_defaults(func=cmd_gui)
-    sub.add_parser(
-        "studio", help="open the standalone MPP Studio desktop app (PySide6)"
-    ).set_defaults(func=cmd_studio)
-
     contact = sub.add_parser("add-contact", help="manually add a contact (no scraping)")
     contact.add_argument("--name", required=True)
     contact.add_argument("--phone", required=True)

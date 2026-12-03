@@ -291,7 +291,7 @@ def load_env(root: Path) -> None:
 
     ``.env`` is where ``npx extraorbital provision . --source freebuff`` writes
     the resources it creates (see ``.env.example``). Loading it here means the
-    CLI, the dashboard, Studio and the packaged .exe all see the same values,
+    CLI, the dashboard and the packaged .exe all see the same values,
     and a real environment variable still wins over the file.
     """
     path = root / ".env"

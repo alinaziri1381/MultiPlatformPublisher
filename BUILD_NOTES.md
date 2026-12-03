@@ -10,9 +10,6 @@
 
 | فایل | تغییر |
 | --- | --- |
-| `mpp/cli.py` | افزودن `mpp studio` برای اجرای اپ دسکتاپ مستقل (PySide6 به‌صورت lazy import). |
-| `pyproject.toml` + `requirements.txt` | افزودن extra اختیاری `studio` و `PySide6>=6.7` تا نصب تازه هم اپ را اجرا کند. |
-| `README.md` | مستندسازی MPP Studio و به‌روزرسانی آمار CLI/تست/جدول‌ها/اسکیما. |
 | `mpp/core/text_transform.py` | سرویس خالص بازنویسی متن: جایگزینی `@source`/`t.me/source` با هویت مقصد، حذف شمارهٔ موبایل، حذف کلمات ممنوعه. |
 | `mpp/core/delivery_manager.py` | اعمال سیاست متن روی کپی هر مقصد (دیتابیس و پیام اصلی دست‌نخورده). |
 | `mpp/ui_preferences.py` | کلیدهای `rewrite_source_links`، `strip_phone_numbers`، `banned_words`. |
@@ -62,4 +59,3 @@ cp -r "$LOCALAPPDATA/MultiPlatformPublisher/data" "logs/data-backup-$(date +%Y%m
 - یادآور انقضا فقط وقتی ارسال می‌شود که مشتری قبلاً ربات را استارت کرده باشد.
 - `MPP_DASHBOARD_SHOW_TOKEN=1` تنها راه چاپ توکن کنسول است (پیش‌فرض خاموش).
 - پنجرهٔ گرافیکی Tkinter در این دور چشم‌ای بررسی نشد؛ HTML کنسول تست شد.
-- MPP Studio با اسکرین‌شات واقعی بررسی شد؛ ظاهر و خروج آن تست شده است.
