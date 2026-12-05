@@ -81,6 +81,12 @@ def test_cli_import_destinations_from_desktop_export(tmp_path):
     assert "nothing to add" in again.stdout
 
 
+def test_cli_help_lists_studio(tmp_path):
+    result = _run(["--help"], tmp_path)
+    assert result.returncode == 0
+    assert "studio" in result.stdout
+
+
 def test_cli_status(tmp_path):
     _run(["init"], tmp_path)
     status = _run(["status"], tmp_path)
