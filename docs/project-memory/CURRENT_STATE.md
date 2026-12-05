@@ -42,6 +42,7 @@
 | بکاپ رمزنگاری‌شده + بازگردانی | `IMPLEMENTED` | `mpp/backup/` |
 | رابط‌ها: ربات مدیر، کنسول وب، دسکتاپ، CLI | `IMPLEMENTED` | `mpp/admin/`, `mpp/dashboard.py`, `mpp/cli.py` |
 | **مرکز برند (هاب)** | `TESTED` | `mpp/hub/`, `tests/test_hub.py`, `tests/test_hub_brand.py` — commit `ac525ee` |
+| **خرید درون هر ربات + رسید به مالک** | `TESTED` | `plans_view`/`handle_receipt_photo` در `mpp/sub_bots.py`، `AdminBot.send_receipt_card`، تحویل تصمیم با `SubBotService.send_to`، `tests/test_subbot_purchase.py` — commit `6f5b9f0`؛ در تلگرام واقعی دیده نشده (K-045) |
 | **لایهٔ Cloud / Always-On** | `PLANNED` | هیچ کدی نیست (ADR-004) |
 | **Heartbeat و Engine Supervisor** | `PLANNED` | هیچ کدی نیست |
 
@@ -52,7 +53,7 @@
 ```text
 Branch: main
 Working tree: clean (هیچ فایل modified یا untracked ندارد)
-HEAD = origin/main = 8c93d91
+HEAD = origin/main = 7ff851c  (پیش از commit این به‌روزرسانی حافظه)
 ```
 
 **تفسیر:** کار commit‌نشدهٔ قبلی (هاب + ۱۲ فایل) در سه Commit منطقی منتشر شد:
@@ -91,6 +92,10 @@ HEAD = origin/main = 8c93d91
 | Ruff | ✅ `ruff check .` → **All checks passed** (`exit 0`) — K-035 بسته شد |
 | Pre-commit hook در Commitها | ✅ هر سه Commit: «scan_secrets: clean (staged)» و «pre-commit: ok» |
 | اسکن Secret پس از تغییرات | ✅ درخت کاری، staged و کل تاریخچه (۳۴ commit) پاک |
+| بازبینی ایجنت — اسکن درخت کاری (۲۰۲۶-۱۲-۰۵) | ✅ `python scripts/security/scan_secrets.py --worktree` → «clean (work tree)» (`exit 0`) |
+| بازبینی ایجنت — اسکن کل تاریخچه | ✅ `python scripts/security/scan_secrets.py --history` → «clean (git history)» (`exit 0`) |
+| تست خرید درون‌رباتی (این بازبینی) | ✅ `pytest tests/test_subbot_purchase.py tests/test_payment_flow.py tests/test_sub_bots.py` → **48 passed** (`exit 0`)؛ `ruff check mpp tests scripts` سبز |
+| زنجیرهٔ مهاجرت روی کپی دیتابیس واقعی | ✅ `initialize()` روی کپی `data/mpp.db`: `pending_versions` از `[2..28]` به `[]` رسید، نسخه `۲۸` شد و ستون `payment_receipts.source_account_id` ساخته شد؛ هیچ سطری حذف نشد. دیتابیس زندهٔ `data/mpp.db` هنوز `۲۳` است و `Database.init()` در اولین اجرا خودش بکاپ می‌گیرد و مهاجرت را اعمال می‌کند |
 
 ## ۶. آنچه **نباید** ادعا شود
 
