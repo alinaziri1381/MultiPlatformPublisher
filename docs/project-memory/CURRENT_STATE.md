@@ -3,6 +3,10 @@
 **تاریخ ثبت:** ۲۰۲۶-۱۲-۰۵ · **Branch:** `main` · **نسخهٔ پروژه:** `3.0.0`
 **Repository:** `alinaziri1381/MultiPlatformPublisher`
 
+> توجه: GitHub هنگام Push اعلام می‌کند مخزن به
+> `mralinaziri/MultiPlatformPublisher` منتقل شده است. URL فعلی `origin` با
+> redirect کار می‌کند؛ تغییر آن به تصمیم مالک است.
+
 > این سند **حافظهٔ اصلی ایجنت** است. اگر با کد ناسازگار بود، کد مرجع است و این سند
 > باید اصلاح شود (AGENTS.md بند ۱ گام ۶).
 
@@ -46,7 +50,7 @@
 
 ```text
 Branch: main
-Modified (12):  .env.example, ARCHITECTURE.md, mpp/admin/bot.py,
+Modified (12):  ARCHITECTURE.md, mpp/admin/bot.py,
                 mpp/admin/control_panel.py, mpp/app.py,
                 mpp/customers/payments.py, mpp/database/migrations.py,
                 mpp/tunnel/importer.py, tests/conftest.py,
