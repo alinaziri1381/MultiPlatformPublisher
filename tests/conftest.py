@@ -106,3 +106,29 @@ def make_delivery(app, source_id: int, text: str = "سلام", media=None,
     claimed = app.queue.claim_next(account_id)
     assert claimed is not None
     return claimed
+
+
+# ------------------------------------------------------------------ headless Tk
+# Several tests build the real DesktopApp to check its widgets. On a developer
+# machine the created Tk root maps a visible window, so every test run flashes
+# the owner's screen. Withdraw each root as soon as it is created; the tests
+# only ever call update()/after() on it, which works while withdrawn.
+@pytest.fixture(autouse=True, scope="session")
+def _no_tk_windows(monkeypatch_session=None):
+    import tkinter
+
+    original = tkinter.Tk
+
+    class _HiddenTk(original):  # type: ignore[misc, valid-type]
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            try:
+                self.withdraw()
+            except Exception:  # noqa: BLE001 - a display-less box is fine too
+                pass
+
+    tkinter.Tk = _HiddenTk
+    try:
+        yield
+    finally:
+        tkinter.Tk = original
