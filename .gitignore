@@ -65,6 +65,54 @@ tunnel.state.json
 tunnel.meta.json
 tunnel.source
 
+# ---------------------------------------------------------------------------
+# Security layer: secrets, credentials and real customer data (never commit)
+#
+# The code has real modules whose *names* contain these words
+# (mpp/platforms/credentials.py, mpp/platforms/session_manager.py). They are
+# source and must stay tracked, so the patterns below are narrow and path-based
+# instead of a blind `*secret*` glob.
+# ---------------------------------------------------------------------------
+secrets/
+credentials/
+private/
+private-config/
+sessions/
+runtime-data/
+customer-data/
+reports/
+subscriptions/
+nodes/
+*.credentials
+*.credentials.json
+credentials.json
+auth.json
+*_secret.*
+*_secrets.*
+*secret*.json
+*secret*.yml
+*secret*.yaml
+*secret*.toml
+*token*.json
+*token*.txt
+*_token
+*private_key*
+id_rsa*
+id_ed25519*
+*.jks
+*.keystore
+*.ppk
+*.ovpn
+*.kdbx
+.netrc
+.pgpass
+config/*.secret.*
+
+# Keep the security tooling itself tracked: its names intentionally contain
+# "secret"/"secrets", but the patterns above target data and config files.
+!scripts/security/scan_secrets.py
+!.github/workflows/secret-scan.yml
+
 # Agent / editor / OS state
 .freebuff/
 .cloud-attachments/

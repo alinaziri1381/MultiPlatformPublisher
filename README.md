@@ -11,7 +11,7 @@
 [![نسخه](https://img.shields.io/badge/version-3.0.0-6c5ce7?style=for-the-badge)](https://github.com/alinaziri1381/MultiPlatformPublisher/releases)
 [![ویندوز](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d6?style=for-the-badge&logo=windows&logoColor=white)](#)
 [![پایتون](https://img.shields.io/badge/Python-3.11%2B-3776ab?style=for-the-badge&logo=python&logoColor=white)](#)
-[![تست](https://img.shields.io/badge/tests-669%20passing-00b894?style=for-the-badge)](#)
+[![تست](https://img.shields.io/badge/tests-847%20passing-00b894?style=for-the-badge)](#)
 [![هوش مصنوعی](https://img.shields.io/badge/AI-%D8%AF%D8%B3%D8%AA%DB%8C%D8%A7%D8%B1%20%D8%AF%D8%B1%D9%88%D9%86%E2%80%8C%D8%A8%D8%B1%D9%86%D8%A7%D9%85%D9%87-ff6b6b?style=for-the-badge&logo=openai&logoColor=white)](#)
 [![مجوز](https://img.shields.io/badge/license-MIT-fdcb6e?style=for-the-badge)](LICENSE)
 
@@ -193,6 +193,89 @@ python -m mpp gui
 <div align="center">
 <sub>ساخته شده با عشق برای جامعه فارسی زبانان ♥</sub>
 </div>
+
+---
+
+## 🧱 تکنولوژی‌ها
+
+| لایه | انتخاب | چرا |
+|---|---|---|
+| زبان | Python `3.11+` | نصب بومی روی ویندوز، بدون WSL/Docker |
+| دیتابیس | SQLite (WAL) + SQLAlchemy 2 | یک فایل، بکاپ ساده، بدون سرور |
+| تلگرام | Bot API (HTTP) + Telethon برای اکانت شخصی | فوروارد اصل با API رسمی |
+| رمزنگاری | `cryptography` (AES-256-GCM) + DPAPI ویندوز | توکن و Session فقط رمزنگاری‌شده |
+| تونل | هستهٔ محلی SOCKS/HTTP | عبور پایدار Bot API |
+| رابط‌ها | Tkinter · کنسول وب · ربات مدیر · CLI | هر سطح مهارت، یک مسیر |
+| کیفیت | `pytest` · `ruff` · GitHub Actions | گیت واقعی روی هر تغییر |
+
+---
+
+## 🏗️ معماری در یک نگاه
+
+دو مرز اصلی:
+
+- **همه‌چیز محلی است:** دیتابیس، رسانه و کلید روی همین ماشین می‌مانند.
+- **موتور فورواردر و مرکز برند جدا هستند:** هیچ صفحهٔ برند صف یا اعتبار را صدا نمی‌زند.
+
+مسیر یک پست: `collector` → `content_engine` → `routing_engine` → `queue_manager` →
+`scheduler` → `delivery_manager` → آداپتور پلتفرم.
+
+📘 [معماری تفصیلی](docs/ARCHITECTURE.md) · 🧭 [تصمیم‌های معماری](docs/project-memory/ARCHITECTURE_DECISIONS.md)
+
+---
+
+## 🗂️ ساختار مستندات
+
+| سند | برای چه کسی |
+|---|---|
+| [`AGENTS.md`](AGENTS.md) | **قانون مادر**: پروتکل شروع/پایان کار هر Agent و چک‌لیست انتشار |
+| [`docs/project-memory/`](docs/project-memory/) | حافظهٔ دائمی: زمینه، وضعیت فعلی، نیازمندی‌ها، تصمیم‌ها، کارهای باز، مشکلات |
+| [`docs/architecture/`](docs/architecture/) | نمای کلی، Always-On، Cloudflare، موتور ویندوز، صف، امنیت |
+| [`docs/operations/`](docs/operations/) | استقرار، بکاپ و بازیابی، عیب‌یابی |
+| [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | عملیات روزانه و سناریوهای واقعی |
+| [`docs/ADVANCED_FA.md`](docs/ADVANCED_FA.md) | مرجع تخصصی CLI، تست و ساختار |
+| [`docs/USER_GUIDE_FA.md`](docs/USER_GUIDE_FA.md) | راهنمای گرافیکی |
+| [`SECURITY.md`](SECURITY.md) | سیاست امنیتی و گزارش آسیب‌پذیری |
+| [`docs/security/SECRET_MANAGEMENT.md`](docs/security/SECRET_MANAGEMENT.md) | مدیریت Secret، چرخش و پاسخ به حادثه |
+
+---
+
+## 📊 وضعیت فعلی توسعه
+
+| بخش | وضعیت |
+|---|---|
+| موتور فوروارد، صف و زمان‌بند | ✅ تست‌شده |
+| آداپتور Telegram Bot و Mock | ✅ تست‌شده |
+| مشتریان، اشتراک و پرداخت دستی | ✅ تست‌شده |
+| امنیت (رمزنگاری، Redaction، CSRF) | ✅ پیاده‌شده |
+| بکاپ رمزنگاری‌شده و بازگردانی | ✅ پیاده‌شده |
+| مرکز برند (هاب) | 🚧 در حال کار |
+| لایهٔ Cloud و Always-On | 🗺️ برنامه‌ریزی‌شده |
+
+> منبع حقیقت وضعیت، [`docs/project-memory/CURRENT_STATE.md`](docs/project-memory/CURRENT_STATE.md) است؛
+> این جدول خلاصهٔ آن است.
+
+---
+
+## ☁️ لایهٔ Cloud (برنامه‌ریزی‌شده، نه پیاده‌شده)
+
+هدف تأییدشده: با خاموش بودن کامپیوتر، دریافت وب‌هوک و درخواست مشتری از دست نرود و
+عملیات وابسته به ویندوز در صف بماند تا پس از روشن شدن اجرا شود.
+
+**هنوز هیچ کد Cloudflare / Worker / Heartbeat در این مخزن نیست.** طرح:
+[`docs/architecture/hybrid-always-on.md`](docs/architecture/hybrid-always-on.md)
+
+قاعدهٔ ثابت: Session و `api_hash` **هرگز** به Cloud نمی‌روند.
+
+---
+
+## 🔐 امنیت
+
+- هیچ توکن، Session، رمز یا دادهٔ مشتری در این مخزن نیست؛ فقط کد و مستندات.
+- توکن ربات با DPAPI ویندوز، `api_hash` و Session با AES-256-GCM محافظت می‌شوند.
+- هر commit و هر push با اسکنر Secret بررسی می‌شود
+  (`scripts/security/scan_secrets.py` + pre-commit hook + CI).
+- آسیب‌پذیری را خصوصی گزارش کن: [`SECURITY.md`](SECURITY.md)
 
 ---
 

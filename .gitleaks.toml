@@ -1,0 +1,33 @@
+# Gitleaks configuration — used by the pre-commit hook when gitleaks is
+# installed, and by hand:
+#
+#   gitleaks protect --staged --redact --config .gitleaks.toml
+#   gitleaks detect --source . --redact --config .gitleaks.toml
+#
+# The default rule set is kept: it already covers Telegram bot tokens, cloud
+# keys, private keys, provider tokens and generic high-entropy assignments.
+# Only false positives that are provably fake are allowlisted below, scoped as
+# narrowly as possible -- never a whole directory.
+
+title = "MultiPlatformPublisher"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake values documented by Telegram and used by the test suite."
+
+# Telegram's own documentation token, reused by tests so a real token can never
+# hide behind it; and the sk-test/sk-fake placeholders.
+regexes = [
+  '''123456:AAF[A-Za-z0-9_-]{20,}''',
+  '''sk-(?:test|fake|dummy)[A-Za-z0-9_-]*''',
+]
+
+# The example file and this config contain only variable names and placeholder
+# patterns.
+paths = [
+  '''^\.env\.example$''',
+  '''^\.gitleaks\.toml$''',
+  '''^scripts/security/scan_secrets\.py$''',
+]
