@@ -7,6 +7,48 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۵
 
+### Added — مرکز برند شخصی (هاب)
+
+- **`/start` اکنون هاب برند را باز می‌کند، نه قیف اشتراک را.** دلیل: صفحهٔ اول باید
+  هویت مالک (رزومه، نمونه‌کار، محصولات، سفارش پروژه) باشد؛ پنل فوروارد یک مقصد
+  *داخل* این منو است، پس هیچ کاربری با `/start` وارد انبوردینگ نمی‌شود. تصمیمِ
+  «چه کسی پنل دارد» با `PaymentService.find_customer` فقط خوانده می‌شود تا بازکردن
+  `/start` هیچ مشتری تازه‌ای نسازد.
+- `mpp/hub/` (models, service, ui, takhfifan): جدول‌های مستقل هاب و صفحه‌های فارسی
+  آن. مرز صریح است: هاب صف، مقصد، اعتبار و جریان ارسال را صدا نمی‌زند و موتور
+  فوروارد هم هیچ صفحهٔ برند را رندر نمی‌کند.
+- مهاجرت‌های `25` تا `28` (`SCHEMA_VERSION = 28`) فقط افزودنی‌اند و با `checkfirst`
+  اجرا می‌شوند؛ هیچ سطر یا ستونی بازنویسی نمی‌شود.
+- `docs/HUB_BRAND_BOT_FA.md` و `scripts/verify_hub_migration.py` برای مستندسازی و
+  بررسی مهاجرت.
+- فید تخفیفان با شمارندهٔ مستقل و کلید اعلان جدا برای هر کاربر.
+
+### Fixed — تونل
+
+- **xhttp route از دست می‌رفت.** `path`/`host`/`mode`/`extra` یک لینک xhttp نادیده
+  گرفته می‌شد، پس هستهٔ Xray با مسیر خالی وصل می‌شد، سرور Session را می‌بست و اپ
+  فقط می‌توانست بگوید «تونل در دسترس نیست». اکنون تنظیمات هر ترانسپورت از خود لینک
+  ساخته می‌شود و `ss` هم برچسب `#name` را داخل endpoint نگه نمی‌دارد.
+- **K-035 بسته شد:** نقل‌قول داخلی f-string در `tests/test_tunnel_stream_settings.py`
+  به متغیر میانی منتقل شد، چون روی Python 3.11/3.12 سینتکس نامعتبر است و
+  `ruff check .` را قرمز می‌کرد.
+
+### Changed — تست
+
+- `tests/conftest.py` پنجرهٔ Tk تست‌های دسکتاپ را فوراً `withdraw` می‌کند تا هر اجرای
+  تست پنجره روی صفحهٔ مالک باز نکند.
+- تست‌های قیف اشتراک (`test_admin_bot`, `test_control_panel`, `test_identity_login_ux`,
+  `test_payment_flow`) مسیر `/start` را مستقیم روی `control_panel.start` صدا می‌زنند،
+  چون `/start` دیگر مال هاب است.
+
+### Tests — نتیجهٔ واقعی این دور (۲۰۲۶-۱۲-۰۵)
+
+- `pytest tests/test_tunnel_stream_settings.py tests/test_tunnel_xhttp.py` → **19 passed**، `exit 0`.
+- `pytest tests/test_admin_bot.py -v` → **19 passed in 530.79s**، `exit 0`.
+- `pytest tests/test_hub.py tests/test_hub_brand.py tests/test_control_panel.py tests/test_identity_login_ux.py tests/test_payment_flow.py` → **77 passed in 786.38s**، `exit 0`.
+- `ruff check .` → **All checks passed**، `exit 0`.
+- `scan_secrets.py --worktree / --staged / --history` → پاک؛ هر سه Commit با hook سبز.
+
 ### Security
 
 - **لایهٔ امنیتی انتشار GitHub اضافه شد.** پیش از این هیچ اسکن خودکار Secret و هیچ سند

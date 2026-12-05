@@ -16,8 +16,8 @@
 
 | سنجه | مقدار |
 |---|---|
-| فایل‌های tracked | ۳۱۲ |
-| Commitهای تاریخچه | ۲۷ |
+| فایل‌های tracked | ۳۴۷ |
+| Commitهای تاریخچه | ۳۴ |
 | زبان اصلی | Python (پروژه: `mpp/`, تست: `tests/`) |
 | CI | `.github/workflows/ci.yml` (Windows: compileall + ruff + pytest) |
 | اسکن Secret در CI | `.github/workflows/secret-scan.yml` (درخت کاری + کل تاریخچه) |
@@ -36,11 +36,11 @@
 | آداپتور Telegram Bot / Mock | `TESTED` | `mpp/platforms/` |
 | Instagram (مسدود عمدی) / Bale / Rubika | `IMPLEMENTED` | ماتریس آداپتورها |
 | اکانت شخصی MTProto (Telethon) | `IMPLEMENTED` | `mpp/platforms/telegram_session.py` |
-| تونل محلی Bot API | `IMPLEMENTED` | `mpp/tunnel/` |
+| تونل محلی Bot API (شامل xhttp) | `TESTED` | `mpp/tunnel/`, `tests/test_tunnel_stream_settings.py`, `tests/test_tunnel_xhttp.py` |
 | رمزنگاری AES-GCM + DPAPI + Redaction | `IMPLEMENTED` | `mpp/security/`, `tests/test_redaction.py` |
 | بکاپ رمزنگاری‌شده + بازگردانی | `IMPLEMENTED` | `mpp/backup/` |
 | رابط‌ها: ربات مدیر، کنسول وب، دسکتاپ، CLI | `IMPLEMENTED` | `mpp/admin/`, `mpp/dashboard.py`, `mpp/cli.py` |
-| **مرکز برند (هاب)** | `IN_PROGRESS` | `mpp/hub/` — **commit نشده** |
+| **مرکز برند (هاب)** | `TESTED` | `mpp/hub/`, `tests/test_hub.py`, `tests/test_hub_brand.py` — commit `ac525ee` |
 | **لایهٔ Cloud / Always-On** | `PLANNED` | هیچ کدی نیست (ADR-004) |
 | **Heartbeat و Engine Supervisor** | `PLANNED` | هیچ کدی نیست |
 
@@ -50,24 +50,14 @@
 
 ```text
 Branch: main
-Modified (12):  ARCHITECTURE.md, mpp/admin/bot.py,
-                mpp/admin/control_panel.py, mpp/app.py,
-                mpp/customers/payments.py, mpp/database/migrations.py,
-                mpp/tunnel/importer.py, tests/conftest.py,
-                tests/test_admin_bot.py, tests/test_control_panel.py,
-                tests/test_identity_login_ux.py, tests/test_payment_flow.py
-New (uncommitted): mpp/hub/ (5 فایل), docs/HUB_BRAND_BOT_FA.md,
-                scripts/verify_hub_migration.py, tests/test_hub.py,
-                tests/test_hub_brand.py, tests/test_tunnel_stream_settings.py,
-                tests/test_tunnel_xhttp.py, reports/ (دادهٔ واقعی، ignored)
+Working tree: clean (هیچ فایل modified یا untracked ندارد)
+HEAD = origin/main = 8c93d91
 ```
 
-**تفسیر:** کار روی «مرکز برند» نیمه‌تمام و commit‌نشده است. این کد **حفظ شده** و منتشر
-نشده است؛ انتشار آن وظیفهٔ T-001/T-002 است. `reports/` عمداً در `.gitignore` قرار گرفت
-چون نام گروه‌های واقعی و `chat_id` دارد.
-
-> ⚠️ Agent بعدی: پیش از ادامهٔ کار روی هاب، `git diff` و `mpp/hub/` را بخوان. این کد
-> ممکن است نیمه‌کاره باشد.
+**تفسیر:** کار commit‌نشدهٔ قبلی (هاب + ۱۲ فایل) در سه Commit منطقی منتشر شد:
+`c34ea9a` (تونل/xhttp)، `ac525ee` (هاب)، `8c93d91` (conftest). `reports/` همچنان فقط
+روی دیسک است و با `.gitignore` بیرون از Git می‌ماند، چون نام گروه‌های واقعی و
+`chat_id` دارد.
 
 ## ۴. وضعیت لایهٔ امنیت انتشار (تازه اضافه‌شده در این تاریخ)
 
@@ -89,19 +79,23 @@ New (uncommitted): mpp/hub/ (5 فایل), docs/HUB_BRAND_BOT_FA.md,
 | اسکن Secret درخت کاری | پاک (پس از allowlist دقیق برای مقادیر جعلی تست) |
 | اسکن Secret کل تاریخچه | ۲۷ commit / ۴۹۸ blob — هیچ `.env`، Session، کلید، DB یا بکاپ commit نشده بود |
 | کنترل مثبت اسکنر | توکن جعلی کاشته‌شده → شناسایی و `exit 1` |
-| تست کامل پروژه | ✅ `847 tests collected` · اجرای کامل `pytest tests -q` روی ویندوز با `exit 0` (۲۰۲۶-۱۲-۰۵) |
-| Ruff | ۲ خطای **از پیش موجود** در `tests/test_tunnel_stream_settings.py` (سینتکس فقط Python 3.12) — فایل commit‌نشدهٔ مالک |
+| تست کامل پروژه (دور قبل) | ✅ `847 tests collected` · اجرای کامل `pytest tests -q` روی ویندوز با `exit 0` |
+| تست این دور — تونل | ✅ `pytest tests/test_tunnel_stream_settings.py tests/test_tunnel_xhttp.py` → **19 passed** (`exit 0`) |
+| تست این دور — ربات مدیر | ✅ `pytest tests/test_admin_bot.py -v` → **19 passed in 530.79s** (`exit 0`) |
+| تست این دور — هاب و مشتریان | ✅ `pytest tests/test_hub.py tests/test_hub_brand.py tests/test_control_panel.py tests/test_identity_login_ux.py tests/test_payment_flow.py` → **77 passed in 786.38s** (`exit 0`) |
+| Ruff | ✅ `ruff check .` → **All checks passed** (`exit 0`) — K-035 بسته شد |
+| Pre-commit hook در Commitها | ✅ هر سه Commit: «scan_secrets: clean (staged)» و «pre-commit: ok» |
+| اسکن Secret پس از تغییرات | ✅ درخت کاری، staged و کل تاریخچه (۳۴ commit) پاک |
 
 ## ۶. آنچه **نباید** ادعا شود
 
 - ❌ «لایهٔ Cloud پیاده شده است» — هیچ کد Cloudflare/Worker/Heartbeat در مخزن نیست.
-- ❌ «هاب نهایی شده است» — کد commit نشده و تست پذیرش آن باز است.
+- ❌ «هاب در محیط واقعی دیده شده است» — فقط تست خودکار سبز است؛ روی ربات واقعی اجرا نشده (`VERIFIED` نیست).
 - ❌ «همهٔ تست‌ها در CI سبز است» — آخرین اجرای محلی ملاک است، نه ادعا.
 - ❌ «Gitleaks در CI اجرا می‌شود» — اسکنر داخلی اجرا می‌شود؛ Gitleaks فقط اگر نصب شود.
 
 ## ۷. قدم بعدی پیشنهادی
 
-1. T-001: بازبینی، اسکن و commit ماژول هاب در یک Commit جدا (`feat(hub): ...`).
-2. T-002: commit ۱۲ فایل تغییرکرده در گروه‌های منطقی.
-3. T-003: فعال‌سازی GitHub Secret Scanning از پنل.
-4. T-010: تصمیم مالک دربارهٔ سرویس Cloud پیش از هر کد Always-On.
+1. T-003: فعال‌سازی GitHub Secret Scanning + Push Protection از پنل (تنها کار باقی‌مانده از بدهی انتشار).
+2. اجرای واقعی ربات و ارتقای هاب از `TESTED` به `VERIFIED` (شاهد: اجرا روی حساب مالک).
+3. T-010: تصمیم مالک دربارهٔ سرویس Cloud پیش از هر کد Always-On.

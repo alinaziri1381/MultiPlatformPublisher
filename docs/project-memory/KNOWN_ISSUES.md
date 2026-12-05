@@ -41,7 +41,7 @@
 | K-032 | `docs/ARCHITECTURE.md` و `ARCHITECTURE.md` هم‌پوشانی دارند | دو مرجع موازی، خطر واگرایی | باز → T-040 | `docs/ARCHITECTURE.md` را مرجع تفصیلی بدان |
 | K-033 | `saas/` خالی است ولی در `norecursedirs` تست است | گمراه‌کننده برای خوانندهٔ تازه | کم‌اهمیت | — |
 | K-034 | فایل‌های حجیم UI (`desktop.py` ~۲۵۶KB) | مرور و Diff سخت | شناخته‌شده | T-033 |
-| K-035 | `tests/test_tunnel_stream_settings.py` (commit‌نشده) از سینتکس f-string مخصوص Python 3.12 استفاده می‌کند | `ruff check .` دو خطای `invalid-syntax` می‌دهد و CI روی Python 3.11/3.12 با گیت ruff قرمز می‌شود | باز — قبل از commit رفع شود | نقل‌قول داخلی f-string را به متغیر میانی تبدیل کن |
+| K-035 | `tests/test_tunnel_stream_settings.py` از سینتکس f-string مخصوص Python 3.12 استفاده می‌کرد | `ruff check .` خطای `invalid-syntax` می‌داد | **بسته — ۲۰۲۶-۱۲-۰۵** | نقل‌قول داخلی f-string به متغیر میانی `encoded` منتقل شد؛ `ruff check .` سبز است (commit `c34ea9a`) |
 
 ## ه. امنیت (بدون ثبت مقدار)
 

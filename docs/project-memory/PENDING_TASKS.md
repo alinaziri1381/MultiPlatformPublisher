@@ -8,8 +8,6 @@
 
 | شناسه | کار | مالک | معیار پذیرش | وضعیت |
 |---|---|---|---|---|
-| T-001 | commit و انتشار ماژول هاب (`mpp/hub/`, `docs/HUB_BRAND_BOT_FA.md`, تست‌هایش) که اکنون **commit‌نشده** است | مالک / ایجنت بعدی | `pytest` سبز و commit جدا با نوع `feat` پس از اسکن Secret | باز |
-| T-002 | بازبینی نهایی ۱۲ فایل تغییرکردهٔ موجود در درخت کاری و commit آن‌ها در گروه‌های منطقی | مالک | Diff خوانده شده، اسکن پاک، Commitهای جدا | باز |
 | T-003 | فعال‌کردن GitHub Secret Scanning + Push Protection از پنل مخزن | مالک | در Settings → Code security فعال باشد | باز |
 | T-004 | اجرای `git config core.hooksPath .githooks` توسط هر کلون (شامل CI محلی مالک) | مالک | `git config --get core.hooksPath` مقدار بدهد | باز |
 | T-005 | بررسی اینکه `reports/` و `data/` و `logs/` واقعاً از دید Git بیرون مانده‌اند | مالک | `git status --ignored` فقط ignored نشان دهد | تأیید شد در ۲۰۲۶-۱۲-۰۵ |
@@ -29,9 +27,9 @@
 
 | شناسه | کار | مالک | معیار پذیرش | وضعیت |
 |---|---|---|---|---|
-| T-020 | تست مسیر `/start` برای کاربر تازه و مشتری فعال (بدون قیف انبوردینگ) | ایجنت | دو تست در `tests/test_hub.py` | `IN_PROGRESS` |
-| T-021 | اطمینان از پاک‌شدن پیش‌نویس `hub_drafts` پس از ۲۴ ساعت | ایجنت | تست زمان‌محور | `IN_PROGRESS` |
-| T-022 | بررسی نبود ارسال تلگرامی از `mpp/hub/service.py` | ایجنت | grep صفر مورد در سرویس | `IN_PROGRESS` |
+| T-020 | تست مسیر `/start` برای کاربر تازه و مشتری فعال (بدون قیف انبوردینگ) | ایجنت | دو تست در `tests/test_hub.py` | `TESTED` (۲۰۲۶-۱۲-۰۵) |
+| T-021 | اطمینان از پاک‌شدن پیش‌نویس `hub_drafts` پس از ۲۴ ساعت | ایجنت | تست زمان‌محور | `TESTED` — `test_a_stale_draft_does_not_swallow_a_later_message` |
+| T-022 | بررسی نبود ارسال تلگرامی از `mpp/hub/service.py` | ایجنت | grep صفر مورد در سرویس | `TESTED` — جست‌وجو: صفر مورد `sendMessage`/`send_document`/`_call` |
 
 ## د. کیفیت و پایداری
 
