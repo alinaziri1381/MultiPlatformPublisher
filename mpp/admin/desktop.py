@@ -69,6 +69,9 @@ PERSIAN_FONTS = (
 # python/interpreter icon for) the window instead of the application's own icon.
 APP_USER_MODEL_ID = "MPP.Forwarder.Desktop.3"
 
+# A snapshot read can wait on SQLite's write lock; closing gives it that long.
+CLOSE_JOIN_SECONDS = 10.0
+
 
 def set_windows_app_id(app_id: str = APP_USER_MODEL_ID) -> None:
     """Give the process its own AppUserModelID (no-op outside Windows)."""
@@ -5491,6 +5494,10 @@ class DesktopApp:
                     "status": self.app.status(),
                     "monitoring": self.app.monitoring_summary(),
                 }
+                if self._stop_worker.is_set():
+                    # Closing: a snapshot taken while the DB was busy is stale
+                    # and nobody drains the queue any more.
+                    break
                 while True:
                     try:
                         self._status_queue.put_nowait(snapshot)
@@ -5592,7 +5599,15 @@ class DesktopApp:
                     pass
         worker = self._worker
         if worker is not None and worker.is_alive():
-            worker.join(timeout=2.0)
+            # A snapshot can sit in a SQLite busy wait for up to 5 seconds while
+            # another thread holds the write lock (K-044), so a 2 second join
+            # closed the window and left the thread alive.
+            worker.join(timeout=CLOSE_JOIN_SECONDS)
+            if worker.is_alive():
+                log.warning(
+                    "status worker %s still busy after %.0fs; leaving it to exit",
+                    worker.name, CLOSE_JOIN_SECONDS,
+                )
         # Give in-flight service calls a bounded chance to finish; they are
         # daemons and never touch widgets once the queue is no longer drained.
         deadline = time.monotonic() + 2.0

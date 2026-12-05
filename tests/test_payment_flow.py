@@ -54,6 +54,10 @@ def _bot(app, admin_ids=(ADMIN,)):
     bot._answer = fake_answer  # type: ignore[method-assign]
     bot.delete_message = fake_delete  # type: ignore[method-assign]
     bot.save_file = fake_save_file  # type: ignore[method-assign]
+    # The forced-channel gate is Telegram's, not ours: never call getChatMember
+    # from a test (a fake token only burns a network timeout). Admin tests use
+    # the channel policy in ``app.onboarding`` instead.
+    bot.membership.check = lambda *args, **kwargs: True  # type: ignore[method-assign]
     return bot
 
 
