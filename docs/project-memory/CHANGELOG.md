@@ -49,6 +49,17 @@
 - `ruff check .` → **All checks passed**، `exit 0`.
 - `scan_secrets.py --worktree / --staged / --history` → پاک؛ هر سه Commit با hook سبز.
 
+### Tests — اجرای کامل مجموعه و شمارش تست (۲۰۲۶-۱۲-۰۵)
+
+- `pytest tests` (کل مجموعه) — **اجرای اول: `exit 3`**. یک تست بستن پنجرهٔ دسکتاپ زیر بار
+  کند شد (assert روی thread وضعیت) و سپس فرآیند با `Windows fatal exception: code 0x80000003`
+  در thread باقی‌ماندهٔ `_status_loop` از بین رفت. علت: `close()` فقط ۲ ثانیه join می‌کند
+  (K-044) و تست پرداخت در همان لحظه تماس واقعی شبکه می‌زند (K-043).
+- `pytest tests -v --tb=line` — **اجرای دوم: 847 passed in 258.18s، `exit 0`**.
+- `pytest tests --collect-only -q` — **847 tests collected in 0.35s**. عدد Badge README
+  (`tests-847 passing`) از قبل همین بود، پس عدد تغییر نکرد؛ Badge فقط با نتیجهٔ اجرای
+  دوم تأیید شد (هر ۸۴۷ تست پاس شدند).
+
 ### Security
 
 - **لایهٔ امنیتی انتشار GitHub اضافه شد.** پیش از این هیچ اسکن خودکار Secret و هیچ سند

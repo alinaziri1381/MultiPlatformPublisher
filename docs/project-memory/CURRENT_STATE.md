@@ -18,6 +18,7 @@
 |---|---|
 | فایل‌های tracked | ۳۴۷ |
 | Commitهای تاریخچه | ۳۴ |
+| تست‌های collect‌شده | ۸۴۷ |
 | زبان اصلی | Python (پروژه: `mpp/`, تست: `tests/`) |
 | CI | `.github/workflows/ci.yml` (Windows: compileall + ruff + pytest) |
 | اسکن Secret در CI | `.github/workflows/secret-scan.yml` (درخت کاری + کل تاریخچه) |
@@ -79,7 +80,9 @@ HEAD = origin/main = 8c93d91
 | اسکن Secret درخت کاری | پاک (پس از allowlist دقیق برای مقادیر جعلی تست) |
 | اسکن Secret کل تاریخچه | ۲۷ commit / ۴۹۸ blob — هیچ `.env`، Session، کلید، DB یا بکاپ commit نشده بود |
 | کنترل مثبت اسکنر | توکن جعلی کاشته‌شده → شناسایی و `exit 1` |
-| تست کامل پروژه (دور قبل) | ✅ `847 tests collected` · اجرای کامل `pytest tests -q` روی ویندوز با `exit 0` |
+| تست کامل پروژه — اجرای اول این دور | ❌ `pytest tests` با `exit 3`: یک تست دسکتاپ زیر بار کند شد و سپس crash بومی `0x80000003` در thread وضعیت دسکتاپ (K-044) |
+| تست کامل پروژه — اجرای دوم این دور | ✅ `pytest tests -v --tb=line` → **847 passed in 258.18s** (`exit 0`) — ۲۰۲۶-۱۲-۰۵ |
+| شمارش تست با collect | `pytest tests --collect-only -q` → **847 tests collected in 0.35s** (همان عدد Badge README) |
 | تست این دور — تونل | ✅ `pytest tests/test_tunnel_stream_settings.py tests/test_tunnel_xhttp.py` → **19 passed** (`exit 0`) |
 | تست این دور — ربات مدیر | ✅ `pytest tests/test_admin_bot.py -v` → **19 passed in 530.79s** (`exit 0`) |
 | تست این دور — هاب و مشتریان | ✅ `pytest tests/test_hub.py tests/test_hub_brand.py tests/test_control_panel.py tests/test_identity_login_ux.py tests/test_payment_flow.py` → **77 passed in 786.38s** (`exit 0`) |
