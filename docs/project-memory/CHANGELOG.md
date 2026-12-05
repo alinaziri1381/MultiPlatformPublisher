@@ -23,7 +23,7 @@
   را باز نکرده باشد.
 - **تست:** `ruff check mpp tests scripts` سبز؛ `pytest tests/test_subbot_purchase.py
   tests/test_payment_flow.py tests/test_sub_bots.py` → **48 passed** (`exit 0`).
-  در تلگرام واقعی دیده نشده؛ نیاز به بیلد تازهٔ Studio → K-045 و T-050.
+  در تلگرام واقعی دیده نشده؛ نیاز به بیلد تازهٔ اپ → K-045 و T-050.
 
 ### Added — مرکز برند شخصی (هاب)
 
@@ -43,6 +43,12 @@
 
 ### Fixed — تونل
 
+- **نصب یک‌کلیکی هستهٔ تونل هیچ‌وقت موفق نمی‌شد (K-047).** `os.replace` یک rename
+  است و ویندوز rename بین درایوها را نمی‌پذیرد؛ دانلود در `%TEMP%` روی C: است و
+  پروژه روی E:، پس نصب با `WinError 17` برمی‌گشت و ربات بدون تونل می‌ماند. حالا در
+  صورت شکست rename، فایل با `shutil.copy2` کپی می‌شود. تست:
+  `tests/test_core_install.py` → **5 passed**؛ نصب واقعی: Xray 26.11.9 در
+  `tools/xray/xray.exe` و `getMe @alinaziribot` پشت همان تونل موفق شد.
 - **xhttp route از دست می‌رفت.** `path`/`host`/`mode`/`extra` یک لینک xhttp نادیده
   گرفته می‌شد، پس هستهٔ Xray با مسیر خالی وصل می‌شد، سرور Session را می‌بست و اپ
   فقط می‌توانست بگوید «تونل در دسترس نیست». اکنون تنظیمات هر ترانسپورت از خود لینک

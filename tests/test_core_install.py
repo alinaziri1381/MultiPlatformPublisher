@@ -93,3 +93,24 @@ def test_a_non_https_remote_url_is_refused(app):
     result = install_xray(app.config, url="http://example.com/xray.zip")
     assert result["ok"] is False
     assert "https" in result["error"]
+
+
+def test_a_cross_drive_move_still_installs_the_core(app, monkeypatch):
+    """Windows cannot rename across drives: the temp download sits on C: while
+    the project may live on E:, which is exactly how the real install failed."""
+    from mpp.tunnel import core_install
+
+    def refuse(_source, _target):
+        raise OSError(17, "The system cannot move the file to a different disk drive")
+
+    monkeypatch.setattr(core_install.os, "replace", refuse)
+    payload = _zip_bytes({"xray.exe": b"core-bytes"})
+    result = install_xray(
+        app.config,
+        url="http://127.0.0.1:9/xray.zip",
+        opener=_opener(payload),
+        probe=lambda binary: "Xray 25.1",
+    )
+    assert result["ok"] is True, result
+    target = app.config.root / "tools" / "xray" / "xray.exe"
+    assert target.read_bytes() == b"core-bytes"

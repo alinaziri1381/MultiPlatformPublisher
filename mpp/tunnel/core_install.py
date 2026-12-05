@@ -150,6 +150,26 @@ def _probe_version(binary: Path) -> str:
     return "xray"
 
 
+def _place_binary(extracted: Path, target: Path) -> None:
+    """Put the verified binary at ``target``, across drives too.
+
+    ``os.replace`` is a rename underneath, and on Windows a rename cannot cross
+    a drive boundary: the download lives in ``%TEMP%`` on C: while the project
+    may sit on another drive, which failed with WinError 17 and left the tunnel
+    without a core. A copy is the correct fallback (the archive is already
+    verified and smoke-tested before this point).
+    """
+    try:
+        os.replace(extracted, target)
+        return
+    except OSError:
+        shutil.copy2(extracted, target)
+        try:
+            extracted.unlink()
+        except OSError:  # the temp folder is cleaned up anyway
+            pass
+
+
 def install_xray(
     config,
     *,
@@ -175,7 +195,7 @@ def install_xray(
             target.parent.mkdir(parents=True, exist_ok=True)
             if os.name != "nt":
                 extracted.chmod(0o755)
-            os.replace(extracted, target)
+            _place_binary(extracted, target)
         return {
             "ok": True,
             "error": "",
