@@ -267,11 +267,9 @@ def test_help_us_button_shows_promo_code_to_any_user(app):
     from mpp.admin.bot import HELP_PROMO_CODE
 
     bot, sent = _public_bot(app)
-    asyncio.run(
-        bot.handle_update(
-            {"message": {"chat": {"id": 2}, "from": {"id": 2}, "text": "/start"}}
-        )
-    )
+    # /start opens the brand hub now; the customer funnel is one tap inside it
+    # («سامانه فورواردر»), so this test enters that funnel directly.
+    asyncio.run(bot.control_panel.start(2, 2, user={"id": 2}))
     # The greeting is the branded welcome; the name prompt follows it.
     assert any("خوش آمدید" in text for text, _markup in sent)
     assert "نام و نام خانوادگی" in sent[-1][0]
@@ -286,11 +284,7 @@ def test_help_us_button_shows_promo_code_to_any_user(app):
     app.customers.update_profile(
         customer_id, full_name="علی رضایی", phone_number="+989120000002"
     )
-    asyncio.run(
-        bot.handle_update(
-            {"message": {"chat": {"id": 2}, "from": {"id": 2}, "text": "/start"}}
-        )
-    )
+    asyncio.run(bot.control_panel.start(2, 2, user={"id": 2}))
     text, markup = sent[-1]
     assert "اتصال و مدیریت ۲ ربات" in text
     buttons = [b for row in (markup or {})["inline_keyboard"] for b in row]

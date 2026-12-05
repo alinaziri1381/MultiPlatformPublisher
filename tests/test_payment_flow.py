@@ -142,10 +142,21 @@ def _bypass_onboarding(app, user_id=CUSTOMER):
         session.commit()
 
 
+def _enter_funnel(bot, user_id=CUSTOMER):
+    """The funnel lives inside the brand hub now; enter it with the profile."""
+    asyncio.run(
+        bot.control_panel.start(
+            user_id, user_id,
+            user={"id": user_id, "username": "ali", "first_name": "علی"},
+        )
+    )
+
+
 def _signup_and_pick_plan(app, user_id=CUSTOMER):
     bot = _bot(app)
     app.payments.save_settings(card_number=CARD, card_owner="علی رضایی")
-    _message(bot, user_id, "/start")
+    # The funnel now sits inside the brand hub («سامانه فورواردر»).
+    _enter_funnel(bot, user_id)
     _bypass_onboarding(app, user_id)
     _callback(bot, user_id, "cust:plan:basic")
     _callback(bot, user_id, "cust:plan:pay:basic")
@@ -154,13 +165,13 @@ def _signup_and_pick_plan(app, user_id=CUSTOMER):
 
 def test_new_user_is_registered_and_starts_at_the_bot_step(app):
     bot = _bot(app)
-    _message(bot, CUSTOMER, "/start")
+    _enter_funnel(bot)
     # The branded welcome comes first; the registration prompt is the last
     # message (the name is already known from Telegram, so it asks for a phone).
     assert any("خوش آمدید" in item[1] for item in bot.sent)
     assert "ثبت‌نام" in bot.sent[-1][1]
     _complete_profile(app)
-    _message(bot, CUSTOMER, "/start")
+    _enter_funnel(bot)
     text, markup = bot.sent[-1][1:]
     # Funnel inversion: registration is automatic, but plans stay locked
     # until the two bots are attached (channel policy is off in tests).
@@ -181,9 +192,9 @@ def test_channel_gate_blocks_plans_until_membership(app):
         {"enabled": True, "chat_ref": "@official", "verifier_account_id": 1},
     )
     bot = _bot(app)
-    _message(bot, CUSTOMER, "/start")
+    _enter_funnel(bot)
     _complete_profile(app)
-    _message(bot, CUSTOMER, "/start")
+    _enter_funnel(bot)
     text, markup = bot.sent[-1][1:]
     assert "عضویت در کانال رسمی" in text
     assert any(b.get("callback_data") == "cust:channelcheck" for b in _flat(markup))

@@ -251,6 +251,24 @@ class PaymentService:
             )
         return self.customers.get_customer(customer_id) or {}
 
+    def find_customer(self, telegram_user_id: Any) -> dict[str, Any] | None:
+        """The customer of this Telegram id, or None. Never creates one.
+
+        Routing a /start decides which screen to open; that decision must not
+        register a stranger as a pending customer just to read who they are.
+        """
+        value = str(telegram_user_id or "").strip()
+        if not value.isdigit():
+            return None
+        with self.db.session() as session:
+            row = (
+                session.query(Customer)
+                .filter(Customer.telegram_user_id == value)
+                .first()
+            )
+            customer_id = int(row.id) if row is not None else 0
+        return self.customers.get_customer(customer_id) if customer_id else None
+
     # -------------------------------------------------------------- receipts
 
     def receipt(self, receipt_id: int) -> dict[str, Any] | None:

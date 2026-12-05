@@ -62,6 +62,7 @@ from .database import (
 )
 from .database.clock import utcnow
 from .fa_labels import STATUS_FA
+from .hub import HubService
 from .logging_setup import configure_logging
 from .media import MediaStorage, TempManager
 from .moderation import ModerationEngine
@@ -238,6 +239,9 @@ class App:
         # only read delivery state; the forwarding engine is unchanged.
         self.customers = CustomerService(self.db, self.state)
         self.plans = PlansService(self.db, self.state)
+        # Personal Digital Hub: brand content, portfolio, products and project
+        # orders. It only owns its own tables; forwarding is untouched.
+        self.hub = HubService(self.db, config)
         # Self-service sales: auto signup, card settings and payment receipts.
         self.payments = PaymentService(self)
         self.health = GroupHealthService(self.db, self.state)
@@ -798,6 +802,12 @@ class App:
     def init_defaults(self) -> None:
         # Owner-editable plan tiers (30/40/50 groups …) are data, not code.
         self.plans.ensure_defaults()
+        # Hub texts and the two product cards are seeded once, then edited by
+        # the owner; a missing service must not stop the engine from starting.
+        try:
+            self.hub.ensure_defaults()
+        except Exception:  # noqa: BLE001 - publishing never depends on the hub
+            log.warning("hub defaults could not be seeded", exc_info=True)
         # Real mode only: a bundled mock adapter must never be selectable in the
         # owner's live database. (Tests run with mock_mode=True and keep it.)
         if not self.config.mock_mode:
@@ -2951,6 +2961,39 @@ class App:
             )
         return report
 
+    # One feed is read on a slow timer; the poller never sends an item twice
+    # because only rows the service has just inserted are broadcast.
+    TAKHFIFAN_POLL_SECONDS = 300.0
+
+    async def poll_takhfifan(self) -> dict[str, Any]:
+        """Read the watcher's JSON feed once and send only the new discounts."""
+        url = (self.hub.get("takhfifan_feed_url") or "").strip()
+        if not url:
+            return {"skipped": "no_feed_url"}
+        from .hub.takhfifan import fetch_feed, parse_feed
+
+        payload = await asyncio.to_thread(fetch_feed, url)
+        items = parse_feed(payload)
+        new = await asyncio.to_thread(self.hub.save_discounts, items)
+        sent = 0
+        if new:
+            panel = getattr(self.admin_bot, "hub", None)
+            if panel is not None:
+                sent = await panel.notify_discounts(new)
+            log.info(
+                "takhfifan feed: %d item(s), %d new, %d message(s)",
+                len(items), len(new), sent,
+            )
+        return {"items": len(items), "new": len(new), "sent": sent}
+
+    async def _takhfifan_loop(self) -> None:
+        while not self.scheduler._stop.is_set():
+            try:
+                await self.poll_takhfifan()
+            except Exception:
+                log.exception("takhfifan feed poll failed")
+            await self.scheduler._sleep_interruptible(self.TAKHFIFAN_POLL_SECONDS)
+
     async def _run_due_maintenance(self) -> None:
         maintenance = self.config.maintenance
         if not maintenance.enabled:
@@ -3052,6 +3095,7 @@ class App:
             # The supervisor starts with zero panels; it adds each bot whose
             # token is stored and enabled, including bots added at runtime.
             tasks.append(asyncio.create_task(self._panel_loop()))
+            tasks.append(asyncio.create_task(self._takhfifan_loop()))
             tasks.append(asyncio.create_task(self.bot_poller.run_forever()))
         else:
             log.warning(

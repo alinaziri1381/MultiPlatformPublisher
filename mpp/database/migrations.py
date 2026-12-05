@@ -12,7 +12,7 @@ from .models import Base
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 28
 SCHEMA_NAME = "initial"
 
 
@@ -180,6 +180,26 @@ MIGRATIONS: list[tuple[int, str, callable]] = [
             (("source_account_id", "source_account_id INTEGER"),),
         ),
     ),
+    (
+        25,
+        "personal_digital_hub",
+        lambda conn: _hub_tables_migration(conn),
+    ),
+    (
+        26,
+        "hub_inbox_and_usage",
+        lambda conn: _hub_tables_migration(conn),
+    ),
+    (
+        27,
+        "takhfifan_feed",
+        lambda conn: _hub_discounts_migration(conn),
+    ),
+    (
+        28,
+        "hub_unused_about_content",
+        lambda conn: _remove_unused_about_content(conn),
+    ),
 ]
 
 
@@ -216,6 +236,58 @@ def _publish_routes_migration(conn) -> None:
                 "ON route_destinations (health_status)"
             )
         )
+
+
+def _hub_tables_migration(conn) -> None:
+    """v25: the personal brand hub's own tables.
+
+    Purely additive: no forwarder table, row or index is touched. An existing
+    installation keeps publishing exactly as before whether or not the owner
+    ever opens the new section.
+    """
+    from ..hub import models as hub_models  # noqa: F401 - registers the tables
+
+    for model in hub_models.HUB_MODELS:
+        model.__table__.create(conn, checkfirst=True)
+
+
+def _hub_discounts_migration(conn) -> None:
+    """v27: the Digikala discount feed and each user's own switch.
+
+    Additive only: the forwarder never reads either; an installation that
+    never sets a feed URL keeps working exactly as before.
+    """
+    from ..hub import models as hub_models
+
+    hub_models.HubDiscount.__table__.create(conn, checkfirst=True)
+    _add_columns(
+        conn,
+        "hub_users",
+        (
+            (
+                "takhfifan_notifications",
+                "takhfifan_notifications BOOLEAN NOT NULL DEFAULT 0",
+            ),
+        ),
+    )
+
+
+def _remove_unused_about_content(conn) -> None:
+    """v28: drop the old "about" texts the shortened résumé no longer reads.
+
+    They used to feed five duplicated blocks on the résumé screen; those
+    blocks are gone, so a stored row would only be dead content in the
+    owner's content editor. The one-line tagline stays.
+    """
+    if not _has_table(conn, "hub_content"):
+        return
+    conn.execute(
+        text(
+            "DELETE FROM hub_content WHERE key IN "
+            "('about_intro','about_field','about_interests',"
+            "'about_path','about_goals')"
+        )
+    )
 
 
 def _plan_duration_prices(conn) -> None:

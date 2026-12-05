@@ -181,7 +181,7 @@ class AdminBot:
     MENU_ADMIN_COMMANDS = frozenset({
         "start", "menu", "help", "status", "queue", "metrics", "capacity",
         "review", "unknown", "setup", "dryrun", "sources", "destinations",
-        "accounts", "routes", "panel",
+        "accounts", "routes", "panel", "hub",
     })
 
     _COMMANDS = (
@@ -200,6 +200,7 @@ class AdminBot:
         ("sources", "منابع"),
         ("destinations", "مقصدها"),
         ("routes", "مسیرهای انتشار ترکیبی"),
+        ("hub", "مرکز برند شخصی و سفارش‌ها"),
         ("accounts", "حساب‌ها"),
         ("backup", "بکاپ رمزنگاری‌شده"),
         ("pause", "توقف سراسری"),
@@ -245,6 +246,12 @@ class AdminBot:
         from .control_panel import ControlPanel
 
         self.control_panel = ControlPanel(self)
+        # The personal-brand hub (resume, products, project orders). It is a
+        # separate surface: when the service is unavailable every hub route is
+        # a no-op and the previous customer flow answers instead.
+        from ..hub.ui import HubUI
+
+        self.hub = HubUI(self)
         # Forced channel membership for everyone who is not an admin.
         self.membership = MembershipGate(self._call)
 
@@ -283,6 +290,22 @@ class AdminBot:
             result = await asyncio.to_thread(self._call, "sendMessage", payload)
         except Exception as exc:  # noqa: BLE001 - never crash the bot
             log.warning("admin bot send failed: %s", exc)
+            return None
+        try:
+            return int((result or {}).get("result", {}).get("message_id") or 0) or None
+        except (TypeError, ValueError):
+            return None
+
+    async def send_document(self, chat_id: int | str, document: str,
+                            caption: str = "") -> int | None:
+        """Re-send an already uploaded file by ``file_id`` (order attachments)."""
+        payload: dict[str, Any] = {"chat_id": chat_id, "document": document}
+        if caption:
+            payload["caption"] = caption[:1024]
+        try:
+            result = await asyncio.to_thread(self._call, "sendDocument", payload)
+        except Exception as exc:  # noqa: BLE001 - the text card still arrives
+            log.warning("admin bot sendDocument failed: %s", exc)
             return None
         try:
             return int((result or {}).get("result", {}).get("message_id") or 0) or None
@@ -940,6 +963,15 @@ class AdminBot:
                     await self._answer(str(callback.get("id") or ""), "")
                     await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
                     return
+        # The brand hub answers its own "hub:" buttons for every role (the
+        # admin screens inside it re-check the owner id themselves). A hub
+        # failure is logged and never stops the forwarder's own menus.
+        if callback:
+            try:
+                if await self.hub.handle_callback(callback):
+                    return
+            except Exception:  # noqa: BLE001 - one module must not break the bot
+                log.exception("hub callback failed")
         if callback and await self.control_panel.handle_callback(callback):
             return
         if callback:
@@ -957,6 +989,15 @@ class AdminBot:
             if self.membership.check(user_id, refresh=opening) is False:
                 await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
                 return
+        if chat_id and user_id and self.hub.expects_photo(user_id):
+            # A picture that belongs to an open hub flow (order attachment,
+            # portfolio cover, product image) is content, not a payment receipt
+            # and not a prompt answer.
+            try:
+                if await self.hub.handle_photo(chat_id, user_id, message):
+                    return
+            except Exception:  # noqa: BLE001 - see the callback guard above
+                log.exception("hub photo handling failed")
         if chat_id and user_id and message.get("contact"):
             if await self.control_panel.handle_contact(chat_id, user_id, message):
                 return
@@ -980,6 +1021,13 @@ class AdminBot:
             return
         if await self.control_panel.handle_prompt(chat_id, user_id, text, message_id):
             return
+        # An open hub form (order wizard or an admin field editor) owns the
+        # next plain-text line for either role.
+        try:
+            if await self.hub.handle_text(chat_id, user_id, text, message):
+                return
+        except Exception:  # noqa: BLE001 - one module must not break the bot
+            log.exception("hub text handling failed")
 
         command, _, argument = text.partition(" ")
         argument = argument.strip()
@@ -987,7 +1035,20 @@ class AdminBot:
         if not self._allowed(user_id):
             if text.strip() == HELP_US_BUTTON or command in {"/help_us", "/gift"}:
                 await self._helper_update(chat_id, text, sender)
-            elif command in {"/start", "/help", "/menu", "/panel"}:
+            elif command in {"/start", "/help", "/menu"}:
+                # The brand identity is the front door for every visitor, a
+                # newcomer and an existing subscriber alike. The forwarder
+                # funnel is a destination *inside* this menu, never a redirect
+                # from it: only the «فوروارد» button or an explicit /panel opens
+                # it. This is what keeps /start from ever running onboarding.
+                has_hub = getattr(self.app, "hub", None) is not None
+                if has_hub:
+                    await self.hub.start(chat_id, user_id, user=sender)
+                else:
+                    await self.control_panel.start(chat_id, user_id, user=sender)
+            elif command == "/panel":
+                # An explicit request for the subscription panel. Read-only
+                # lookup: opening it never registers a newcomer.
                 await self.control_panel.start(chat_id, user_id, user=sender)
             else:
                 # Free text from a customer: the AI assistant answers when it is
@@ -1030,6 +1091,8 @@ class AdminBot:
             await self._send_topology(chat_id, "destinations")
         elif command == "/routes":
             await self._send_routes(chat_id)
+        elif command == "/hub":
+            await self.hub.show_admin(chat_id)
         elif command == "/accounts":
             await self._send_topology(chat_id, "accounts")
         elif command == "/admins":
@@ -1479,6 +1542,7 @@ class AdminBot:
             "/adddest @group [title] — افزودن گروه مقصد با ربات مدیر\n"
             "/setup — آماده‌سازی اولین اجرای واقعی\n"
             "/dryrun — پیش‌نمایش ارسال‌های در انتظار\n"
+            "/hub — مدیریت مرکز برند (رزومه، محصولات، سفارش‌ها)\n"
             "/arm و /disarm — تأیید/لغو شروع فوروارد واقعی\n"
             "/approve <id> — تأیید و بازگشت به صف\n"
             "/reject <id> — رد و توقف\n"

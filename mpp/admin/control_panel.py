@@ -130,6 +130,23 @@ class ControlPanel:
         except Exception:  # noqa: BLE001 - a DB hiccup must not crash polling
             return None
 
+    def has_panel(self, user_id: Any) -> bool:
+        """True when this id already has a forwarder panel worth returning to.
+
+        A bare ``pending_payment`` row (someone who only peeked at the funnel
+        once) is not a panel yet; a complete profile or a plan is. The check is
+        read-only, so routing /start never registers a newcomer.
+        """
+        try:
+            customer = self.app.payments.find_customer(str(user_id or "").strip())
+        except Exception:  # noqa: BLE001 - no record means no panel
+            return False
+        if not customer:
+            return False
+        return bool(
+            self._profile_complete(customer) or customer.get("plan_code")
+        )
+
     # --------------------------------------------------------------- prompts
 
     def pending(self, user_id: Any) -> dict[str, Any] | None:
@@ -423,8 +440,15 @@ class ControlPanel:
             [{"text": "📊 گزارش مصرف و سهمیه امروز", "callback_data": "cust:usage"}],
             [{"text": "🤖 پشتیبانی و پاسخگویی هوشمند", "callback_data": "cust:ai"}],
             [{"text": "💬 ارتباط با پشتیبانی و راهنما", "callback_data": "cust:support"}],
+            [{"text": "🌐 مرکز برند، رزومه و سفارش پروژه", "callback_data": "hub:home"}],
             [{"text": "🤝 همکاری با ما", "callback_data": "h:help"}],
         ])
+        if getattr(self.app, "hub", None) is None:
+            # The brand hub is optional; without it the row above leads nowhere.
+            keyboard["inline_keyboard"] = [
+                row for row in keyboard["inline_keyboard"]
+                if all(button.get("callback_data") != "hub:home" for button in row)
+            ]
         await self._show(chat_id, message_id, text, keyboard)
 
     def _funnel_state(self, customer: dict[str, Any]) -> dict[str, bool]:
@@ -1544,6 +1568,7 @@ class ControlPanel:
             [{"text": "🌐 تونل", "callback_data": "adm:tunnel"}],
             [{"text": "🤖 ربات‌ساز", "callback_data": "adm:subbots"}],
             [{"text": "🔑 ورود اکانت تلگرام", "callback_data": "adm:login"}],
+            [{"text": "🌐 مرکز برند و سفارش‌ها", "callback_data": "hub:adm"}],
             [{"text": "📢 کانال اجباری", "callback_data": "adm:channel"}],
             [{"text": "🤖 تنظیمات هوش مصنوعی", "callback_data": "adm:ai"}],
             [{"text": "⬆️ بروزرسانی", "callback_data": "adm:update"}],

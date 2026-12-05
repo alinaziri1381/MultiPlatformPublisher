@@ -246,7 +246,8 @@ async def _noop(*_args, **_kwargs):
 
 def test_start_collects_name_and_contact_before_the_customer_panel(app, monkeypatch):
     bot, sent = _bot(app, monkeypatch)
-    _message(bot, CUSTOMER, "/start")
+    # /start opens the brand hub; the customer funnel is entered directly here.
+    asyncio.run(bot.control_panel.start(CUSTOMER, CUSTOMER, user={"id": CUSTOMER}))
     # Welcome first (banner caption when the picture goes through), then the ask.
     assert any("خوش آمدید" in text for text, _markup, _mode in sent)
     assert "نام و نام خانوادگی واقعی خود را بنویسید" in sent[-1][0]
@@ -264,13 +265,13 @@ def test_start_collects_name_and_contact_before_the_customer_panel(app, monkeypa
     assert customer.phone_number == "+989120000009"
     assert any("ثبت‌نام شما تکمیل شد" in text for text, _markup, _mode in sent)
 
-    _message(bot, CUSTOMER, "/start")
+    asyncio.run(bot.control_panel.start(CUSTOMER, CUSTOMER, user={"id": CUSTOMER}))
     assert "ثبت‌نام" not in sent[-1][0]
 
 
 def test_start_rejects_someone_elses_contact_card(app, monkeypatch):
     bot, sent = _bot(app, monkeypatch)
-    _message(bot, CUSTOMER, "/start")
+    asyncio.run(bot.control_panel.start(CUSTOMER, CUSTOMER, user={"id": CUSTOMER}))
     _message(
         bot, CUSTOMER, "",
         extra={"contact": {"user_id": 999, "phone_number": "+989120000010"}},

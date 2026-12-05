@@ -84,7 +84,9 @@ def _flat(markup):
 
 def test_start_routes_owner_and_customer_by_user_id(app):
     bot = _bot(app)
-    _message(bot, CUSTOMER, "/start")
+    # The forwarder funnel is reached through the hub's «سامانه فورواردر»
+    # section, so the funnel itself is opened directly here.
+    asyncio.run(bot.control_panel.start(CUSTOMER, CUSTOMER))
     # A brand-new user gets the branded welcome, then the identity prompt.
     assert any("خوش آمدید" in text for text, _markup in bot.sent)
     text, markup = bot.sent[-1]
@@ -97,7 +99,8 @@ def test_start_routes_owner_and_customer_by_user_id(app):
     callbacks = [b.get("callback_data") for b in _flat(markup)]
     assert callbacks == [
         "adm:customers", "adm:review", "adm:payq", "adm:paycfg", "adm:plans",
-        "adm:subs", "adm:monitor", "adm:tunnel", "adm:subbots", "adm:login", "adm:channel",
+        "adm:subs", "adm:monitor", "adm:tunnel", "adm:subbots", "adm:login",
+        "hub:adm", "adm:channel",
         "adm:ai", "adm:update", "adm:kill",
     ]
 
@@ -222,7 +225,7 @@ def test_customer_cannot_open_admin_plan_screens(app):
 def test_bound_customer_start_shows_plan_and_channel_check_is_inline(app):
     _make_customer(app)
     bot = _bot(app)
-    _message(bot, CUSTOMER, "/start")
+    asyncio.run(bot.control_panel.start(CUSTOMER, CUSTOMER))
     text, markup = bot.sent[-1]
     assert "پنل کاربری مشتری" in text
     assert "پلن: basic" in text
