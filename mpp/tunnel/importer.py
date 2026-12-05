@@ -37,54 +37,91 @@ def _b64(text: str) -> str:
             return ""
 
 
+def _network(params: dict[str, str]) -> str:
+    """The transport name; a bare/"raw" link means plain TCP."""
+    value = (params.get("type") or params.get("net") or "tcp").strip().lower()
+    return "tcp" if value in {"", "raw"} else value
+
+
+def _host_param(params: dict[str, str], default_sni: str) -> str:
+    """The Host/SNI a share link carries; it falls back to the address itself."""
+    return (params.get("host") or params.get("sni") or default_sni).strip()
+
+
+def _path_param(params: dict[str, str]) -> str:
+    return (params.get("path") or "/").strip() or "/"
+
+
+def _extra_param(params: dict[str, str]) -> dict[str, Any]:
+    """``extra=[json]`` as a dict; anything unparsable is ignored, not fatal."""
+    raw = (params.get("extra") or "").strip()
+    if not raw:
+        return {}
+    try:
+        value = json.loads(urllib.parse.unquote(raw))
+    except ValueError:
+        log.warning("tunnel 'extra' parameter is not valid JSON; ignoring it")
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def _stream_settings(params: dict[str, str], *, default_sni: str = "") -> dict[str, Any]:
-    network = (params.get("type") or params.get("net") or "tcp").strip().lower()
+    network = _network(params)
     security = (params.get("security") or params.get("tls") or "none").strip().lower()
-    if security in {"tls", "reality"}:
-        sni = (params.get("sni") or params.get("host") or default_sni).strip()
-        if security == "reality":
-            stream: dict[str, Any] = {
-                "network": "tcp" if network in {"", "raw"} else network,
-                "security": "reality",
-                "realitySettings": {
-                    "serverName": sni,
-                    "fingerprint": (params.get("fp") or "chrome").strip(),
-                    "publicKey": (params.get("pbk") or "").strip(),
-                    "shortId": (params.get("sid") or "").strip(),
-                    "spiderX": (params.get("spx") or "/").strip(),
-                },
-            }
-        else:
-            stream = {
-                "network": "tcp" if network in {"", "raw"} else network,
-                "security": "tls",
-                "tlsSettings": {
-                    "serverName": sni,
-                    "allowInsecure": str(params.get("allowInsecure") or "").lower()
-                    in {"1", "true"},
-                },
-            }
+    sni = _host_param(params, default_sni)
+
+    if security == "reality":
+        stream: dict[str, Any] = {
+            "network": network,
+            "security": "reality",
+            "realitySettings": {
+                "serverName": sni,
+                "fingerprint": (params.get("fp") or "chrome").strip(),
+                "publicKey": (params.get("pbk") or "").strip(),
+                "shortId": (params.get("sid") or "").strip(),
+                "spiderX": (params.get("spx") or "/").strip(),
+            },
+        }
+    elif security == "tls":
+        stream = {
+            "network": network,
+            "security": "tls",
+            "tlsSettings": {
+                "serverName": sni,
+                "allowInsecure": str(params.get("allowInsecure") or "").lower()
+                in {"1", "true"},
+            },
+        }
     else:
-        stream = {"network": "tcp" if network in {"", "raw"} else network, "security": "none"}
+        stream = {"network": network, "security": "none"}
 
     if network in {"ws", "websocket"}:
-        host = (params.get("host") or params.get("sni") or default_sni).strip()
-        headers = {"Host": host} if host else {}
         stream["wsSettings"] = {
-            "path": (params.get("path") or "/").strip(),
-            "headers": headers,
+            "path": _path_param(params),
+            "headers": {"Host": sni} if sni else {},
         }
     elif network == "grpc":
         stream["grpcSettings"] = {
             "serviceName": (params.get("serviceName") or params.get("path") or "").strip()
         }
     elif network in {"h2", "http"}:
-        host = (params.get("host") or default_sni).strip()
         stream["network"] = "http"
         stream["httpSettings"] = {
-            "path": (params.get("path") or "/").strip(),
-            "host": [host] if host else [],
+            "path": _path_param(params),
+            "host": [sni] if sni else [],
         }
+    elif network == "xhttp":
+        # XHTTP carries its route in the link: without path/host/mode the server
+        # closes the TLS session, which looks like a dead tunnel upstream.
+        xhttp: dict[str, Any] = {"path": _path_param(params)}
+        if sni:
+            xhttp["host"] = sni
+        mode = (params.get("mode") or "").strip()
+        if mode:
+            xhttp["mode"] = mode
+        xhttp.update(_extra_param(params))
+        stream["xhttpSettings"] = xhttp
+
     alpn = (params.get("alpn") or "").strip()
     if alpn and "tlsSettings" in stream:
         stream["tlsSettings"]["alpn"] = [item for item in alpn.split(",") if item]
@@ -183,7 +220,8 @@ def _outbound_from_trojan(text: str) -> dict[str, Any]:
 
 
 def _outbound_from_ss(text: str) -> dict[str, Any]:
-    body = text.split("://", 1)[1]
+    # A trailing ``#name`` is the link label, never part of the endpoint.
+    body = text.split("://", 1)[1].split("#", 1)[0]
     query = ""
     if "?" in body:
         body, _, query = body.partition("?")
